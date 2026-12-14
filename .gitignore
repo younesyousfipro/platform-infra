@@ -1,0 +1,29 @@
+# Terraform: local cache and state (the state holds secrets in clear)
+.terraform/
+*.tfstate
+*.tfstate.*
+# Saved plans can hold secrets too (we run "plan -out=tfplan")
+tfplan
+*.tfplan
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+
+# Private keys and credentials, in case one is copied here by mistake
+*.pem
+*.key
+id_rsa
+id_ed25519
+.env
+*.env
+kubeconfig*
+
+# Ansible and its Python virtual environment
+.ansible/
+*.retry
+.venv/
+
+# Editor and OS
+.vscode/
+.DS_Store
