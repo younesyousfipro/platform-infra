@@ -1,19 +1,37 @@
 # Docs:
-#   azurerm_resource_group        https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/resource_group
+#   azurerm_resource_group                 https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/resource_group
+#   azurerm_user_assigned_identity         https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/user_assigned_identity
+#   azurerm_federated_identity_credential  https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/federated_identity_credential
+#   GitLab OIDC to Azure                   https://docs.gitlab.com/ci/cloud_services/azure/
+#   Managed identity trusting an IdP       https://learn.microsoft.com/entra/workload-id/workload-identity-federation-create-trust-user-assigned-managed-identity
 
 # -----------------------------------------------------------------------------
-# Foundation: what a pipeline cannot create for itself.
+# Foundation: everything a pipeline must find ready before its first job.
 #
-# The pipelines run on the GitLab runner and log in to Azure with their own identity. So
-# neither the runner nor those identities can come from a pipeline: they are created here,
-# by hand, with the administrator's account. Same for the groups of humans, the empty
-# resource groups of each pipeline and the rights on them.
+# GitLab decides which jobs to run; our runner (a VM in Azure) executes them. To reach
+# Azure, a job borrows the identity of its GitLab project (OIDC: no password), and only
+# if it runs on main and asks GitLab for a token. So a pipeline can never create:
+#   - the runner it runs on, nor the identity it logs in with: both must exist first;
+#   - its own rights: a pipeline that grants itself rights sets its own limits. A right
+#     is given on a resource group, so each pipeline's resource group is created here,
+#     empty, with the right on it; the pipeline then fills it, and nothing else;
+#   - the team groups in Entra ID (platform team, MicroCRM team), which hold the people
+#     and their rights: deciding who joins which team is not a pipeline's job.
 #
+# All of it is applied by hand, with the administrator's account (az login).
 # Unlike bootstrap/, this folder can be destroyed and rebuilt: nothing in it holds data.
 # -----------------------------------------------------------------------------
 
 locals {
   location = "francecentral"
+
+  # One identity per GitLab project: the OIDC token of a job names its project, not its
+  # pipeline. Identity name = GitLab project it trusts.
+  pipeline_identities = {
+    "orion-np-infra-id"     = "younesyousfipro-group/orion/platform-infra" # shared infra
+    "microcrm-np-infra-id"  = "younesyousfipro-group/orion/microcrm-infra" # MicroCRM infra
+    "microcrm-np-deploy-id" = "younesyousfipro-group/orion/microcrm"       # Helm deployment
+  }
 }
 
 # -----------------------------------------------------------------------------
@@ -25,4 +43,35 @@ locals {
 resource "azurerm_resource_group" "identity" {
   name     = "orion-np-identity-rg"
   location = local.location
+}
+
+# Identity of each pipeline, an account for a program rather than a person. It has no
+# password or key: a job borrows it with the token GitLab signs for it (rule below).
+# User-assigned, so that it lives on its own, outside the resources the pipeline creates.
+resource "azurerm_user_assigned_identity" "pipeline" {
+  for_each = local.pipeline_identities
+
+  name                = each.key
+  resource_group_name = azurerm_resource_group.identity.name
+  location            = local.location
+}
+
+# Trust rule of each identity: Azure hands the identity over to a job only if its GitLab
+# token matches all three fields exactly. Branch "main" only, no wildcard: a job on any
+# other branch is refused, so only reviewed and merged code reaches Azure.
+resource "azurerm_federated_identity_credential" "gitlab_main" {
+  for_each = local.pipeline_identities
+
+  name                      = "gitlab-main"
+  user_assigned_identity_id = azurerm_user_assigned_identity.pipeline[each.key].id
+
+  # Who signs the token: GitLab.com
+  issuer = "https://gitlab.com"
+
+  # Which job: this project, branch main
+  subject = "project_path:${each.value}:ref_type:branch:ref:main"
+
+  # For whom the token is meant: Microsoft's default value. The job must request the same
+  # one (id_tokens: aud).
+  audience = ["api://AzureADTokenExchange"]
 }
