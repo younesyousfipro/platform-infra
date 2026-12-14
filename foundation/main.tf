@@ -4,6 +4,8 @@
 #   azurerm_federated_identity_credential  https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/federated_identity_credential
 #   GitLab OIDC to Azure                   https://docs.gitlab.com/ci/cloud_services/azure/
 #   Managed identity trusting an IdP       https://learn.microsoft.com/entra/workload-id/workload-identity-federation-create-trust-user-assigned-managed-identity
+#   azuread_user (data source)             https://registry.terraform.io/providers/hashicorp/azuread/3.10.0/docs/data-sources/user
+#   azuread_group                          https://registry.terraform.io/providers/hashicorp/azuread/3.10.0/docs/resources/group
 
 # -----------------------------------------------------------------------------
 # Foundation: everything a pipeline must find ready before its first job.
@@ -31,6 +33,12 @@ locals {
     "orion-np-infra-id"     = "younesyousfipro-group/orion/platform-infra" # shared infra
     "microcrm-np-infra-id"  = "younesyousfipro-group/orion/microcrm-infra" # MicroCRM infra
     "microcrm-np-deploy-id" = "younesyousfipro-group/orion/microcrm"       # Helm deployment
+  }
+
+  # One group per team: rights go to groups, never to a person. Younes wears both hats.
+  team_groups = {
+    "orion-np-platform-grp"  = "Platform team: shared infrastructure (network, AKS, ELK, state)"
+    "microcrm-np-devops-grp" = "MicroCRM team: its infrastructure and its namespaces in AKS"
   }
 }
 
@@ -74,4 +82,33 @@ resource "azurerm_federated_identity_credential" "gitlab_main" {
   # For whom the token is meant: Microsoft's default value. The job must request the same
   # one (id_tokens: aud).
   audience = ["api://AzureADTokenExchange"]
+}
+
+# -----------------------------------------------------------------------------
+# 2. Team groups in Entra ID (who belongs to which team; their rights come with step 2d).
+# -----------------------------------------------------------------------------
+
+# Younes's daily account, found by its alias (the part before the @): the tenant domain
+# never appears in the code.
+data "azuread_user" "younes" {
+  mail_nickname = "younes"
+}
+
+# Group of each team. Security group: it holds people and receives Azure rights, no mailbox.
+resource "azuread_group" "team" {
+  for_each = local.team_groups
+
+  display_name     = each.key
+  description      = each.value
+  security_enabled = true
+
+  # Entra accepts two groups with the same name: refuse it, so that a lost state cannot
+  # silently create a twin.
+  prevent_duplicate_names = true
+
+  # Named explicitly: otherwise the owner is whoever runs Terraform.
+  owners = [data.azuread_user.younes.object_id]
+
+  # Declared here only, never with azuread_group_member as well: mixing both removes members.
+  members = [data.azuread_user.younes.object_id]
 }
