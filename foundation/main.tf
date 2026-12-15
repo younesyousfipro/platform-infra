@@ -8,6 +8,8 @@
 #   azuread_group                          https://registry.terraform.io/providers/hashicorp/azuread/3.10.0/docs/resources/group
 #   azurerm_role_assignment                https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/role_assignment
 #   azurerm_storage_container (data)       https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/data-sources/storage_container
+#   azurerm_role_definition (data)         https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/data-sources/role_definition
+#   Delegate role assignments (conditions) https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-examples
 #   Azure built-in roles                   https://learn.microsoft.com/azure/role-based-access-control/built-in-roles
 #   AKS roles at resource group scope      https://learn.microsoft.com/azure/aks/concepts-identity
 #   Subscription vending (CAF)             https://learn.microsoft.com/azure/cloud-adoption-framework/ready/landing-zone/design-area/subscription-vending
@@ -74,6 +76,41 @@ locals {
       resource_group  = "microcrm-np-tfstate-rg"
       storage_account = "microcrmtfstatenp7njx"
       container       = "microcrm-infra"
+    }
+  }
+
+  # Roles each infra pipeline may grant, and to whom.
+  # Each entry reads: identity of the pipeline = where it may grant, which roles, to whom.
+  # Problem: some rights target resources the pipeline creates itself, later (the gateway
+  #          reads the MicroCRM key vault). Granting them here is impossible: no target yet.
+  # Answer:  the pipeline grants them, but only the roles and principal types listed here.
+  #          No person: rights go to identities and groups, never to a user.
+  pipeline_role_delegations = {
+    "orion-np-infra-id" = {
+      resource_group = "orion-np-aks-rg"
+      roles = [
+        "Network Contributor",                  # AKS identity on the AKS VNet
+        "Azure Kubernetes Service RBAC Writer", # deployment identity and MicroCRM team on their namespaces
+      ]
+      # Group: the MicroCRM team receives its namespaces from this pipeline (cluster-config/)
+      principal_types = ["ServicePrincipal", "Group"]
+    }
+    "microcrm-np-infra-id" = {
+      resource_group = "microcrm-np-rg"
+      roles = [
+        "Key Vault Secrets User", # gateway reads the TLS certificate in the MicroCRM key vault
+      ]
+      principal_types = ["ServicePrincipal"]
+    }
+  }
+  # Private DNS Zone Contributor for AKS on the azmk8s zone: delegated in step 2e, on the zone
+  # itself (it lives in orion-np-dns-rg, not in the AKS resource group).
+
+  # The same lists, written the way the condition expects them: role GUIDs, quoted types.
+  delegation_condition_values = {
+    for identity, delegation in local.pipeline_role_delegations : identity => {
+      role_ids        = join(", ", [for role in delegation.roles : basename(data.azurerm_role_definition.delegable[role].role_definition_id)])
+      principal_types = join(", ", [for type in delegation.principal_types : "'${type}'"])
     }
   }
 }
@@ -237,4 +274,59 @@ resource "azurerm_role_assignment" "deploy_cluster_user" {
   role_definition_name = "Azure Kubernetes Service Cluster User Role"
   principal_id         = azurerm_user_assigned_identity.pipeline["microcrm-np-deploy-id"].principal_id
   principal_type       = "ServicePrincipal"
+}
+
+# Built-in roles a pipeline may grant, looked up by name.
+# Problem: the condition below names roles by GUID, unreadable in the code.
+# Answer:  write the names, let Azure give the GUIDs.
+data "azurerm_role_definition" "delegable" {
+  for_each = toset(flatten([for delegation in local.pipeline_role_delegations : delegation.roles]))
+
+  name = each.key
+}
+
+# Right of each infra pipeline to grant a few roles on its own resource group.
+# Problem: Role Based Access Control Administrator alone grants any role (Owner included),
+#          to anyone, so a merge request could open the whole resource group.
+# Answer:  a condition, checked by Azure on every grant and every removal: only the roles
+#          and principal types listed in pipeline_role_delegations. Anything else is refused.
+# The pipeline must set principal_type on each role assignment it creates, or Azure cannot
+# check the type and refuses.
+resource "azurerm_role_assignment" "pipeline_role_delegation" {
+  for_each = local.pipeline_role_delegations
+
+  scope                = azurerm_resource_group.pipeline[each.value.resource_group].id
+  role_definition_name = "Role Based Access Control Administrator"
+  principal_id         = azurerm_user_assigned_identity.pipeline[each.key].principal_id
+  principal_type       = "ServicePrincipal"
+
+  # Microsoft example "Constrain roles and principal types". Two blocks:
+  #   - write (grant):   allowed only if the requested role and type are in the lists;
+  #   - delete (remove): allowed only if the existing assignment is in the lists.
+  condition_version = "2.0"
+  condition         = <<-EOT
+    (
+     (
+      !(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})
+     )
+     OR
+     (
+      @Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${local.delegation_condition_values[each.key].role_ids}}
+      AND
+      @Request[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {${local.delegation_condition_values[each.key].principal_types}}
+     )
+    )
+    AND
+    (
+     (
+      !(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'})
+     )
+     OR
+     (
+      @Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${local.delegation_condition_values[each.key].role_ids}}
+      AND
+      @Resource[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {${local.delegation_condition_values[each.key].principal_types}}
+     )
+    )
+  EOT
 }
