@@ -106,6 +106,46 @@ locals {
   # Private DNS Zone Contributor for AKS on the azmk8s zone: delegated in step 2e, on the zone
   # itself (it lives in orion-np-dns-rg, not in the AKS resource group).
 
+  # Rights of each team group (people, not pipelines).
+  # Problem: a person needs more room than a pipeline (read logs, fix by hand, apply
+  #          bootstrap/ and foundation/), but the right must stay with the team, not the person.
+  # Answer:  rights given to the groups of section 2; joining a team = one line in members.
+  # Writer on the MicroCRM namespaces comes with cluster-config/ (the namespaces do not exist yet).
+  subscription_scope = "/subscriptions/${data.azurerm_client_config.current.subscription_id}"
+
+  team_rights = {
+    # Platform team: applies bootstrap/ and foundation/ (resource groups, rights everywhere)
+    "platform-owner" = {
+      group = "orion-np-platform-grp"
+      role  = "Owner"
+      scope = local.subscription_scope
+    }
+    # Owner gives no data right: reading and writing the platform states needs this one
+    "platform-state" = {
+      group = "orion-np-platform-grp"
+      role  = "Storage Blob Data Contributor"
+      scope = "${local.subscription_scope}/resourceGroups/orion-np-tfstate-rg/providers/Microsoft.Storage/storageAccounts/oriontfstatenp7njx"
+    }
+    # Administers the shared cluster (the resource group holds that cluster only)
+    "platform-cluster-admin" = {
+      group = "orion-np-platform-grp"
+      role  = "Azure Kubernetes Service RBAC Cluster Admin"
+      scope = azurerm_resource_group.pipeline["orion-np-aks-rg"].id
+    }
+    # MicroCRM team: sees its infrastructure, the pipeline changes it
+    "microcrm-reader" = {
+      group = "microcrm-np-devops-grp"
+      role  = "Reader"
+      scope = azurerm_resource_group.pipeline["microcrm-np-rg"].id
+    }
+    # Imports the Let's Encrypt certificate into its key vault by hand (piece 8)
+    "microcrm-certificates" = {
+      group = "microcrm-np-devops-grp"
+      role  = "Key Vault Certificates Officer"
+      scope = azurerm_resource_group.pipeline["microcrm-np-rg"].id
+    }
+  }
+
   # The same lists, written the way the condition expects them: role GUIDs, quoted types.
   delegation_condition_values = {
     for identity, delegation in local.pipeline_role_delegations : identity => {
@@ -329,4 +369,18 @@ resource "azurerm_role_assignment" "pipeline_role_delegation" {
      )
     )
   EOT
+}
+
+# -----------------------------------------------------------------------------
+# 4. Rights of the team groups.
+# -----------------------------------------------------------------------------
+
+# Right of each team group, read from team_rights.
+resource "azurerm_role_assignment" "team" {
+  for_each = local.team_rights
+
+  scope                = each.value.scope
+  role_definition_name = each.value.role
+  principal_id         = azuread_group.team[each.value.group].object_id
+  principal_type       = "Group"
 }
