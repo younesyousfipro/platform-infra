@@ -6,6 +6,8 @@
 tfplan
 *.tfplan
 crash.log
+# A module states minimum versions only: the folder that calls it pins them
+modules/*/.terraform.lock.hcl
 crash.*.log
 *.tfvars
 *.tfvars.json
