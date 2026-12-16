@@ -25,6 +25,8 @@
 #   vending.tf     what each pipeline receives: resource group, rights, roles it may grant
 #   network.tf     where the runner lives: its network, subnets, NSGs, state private endpoints
 #   dns.tf         private DNS zones, and their links to the runner's network
+#   runner.tf      the runner VM (shared linux-vm module) and its SSH rule
+#   variables.tf   values of the administrator's machine: IP, SSH public key
 #   locals.tf      values used by several files: region, state storage accounts
 #   main.tf        this map, and the current subscription (used by several files)
 # -----------------------------------------------------------------------------
