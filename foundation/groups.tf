@@ -50,7 +50,7 @@ locals {
       role  = "Reader"
       scope = azurerm_resource_group.pipeline["microcrm-np-rg"].id
     }
-    # Imports the Let's Encrypt certificate into its key vault by hand (piece 8)
+    # Imports the Let's Encrypt certificate into its key vault by hand
     "microcrm-certificates" = {
       group = "microcrm-np-devops-grp"
       role  = "Key Vault Certificates Officer"

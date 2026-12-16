@@ -14,8 +14,7 @@
 # An empty resource group and the rights to fill it, a right on its own state, and the few
 # roles it may grant itself. The platform sets the limits, the pipeline is free inside them.
 # Example: the MicroCRM pipeline creates its key vault in microcrm-np-rg, and cannot touch
-# the cluster. Rights that need a target created later wait for it (network: step 2e;
-# namespaces: cluster-config/).
+# the cluster. Rights on the namespaces wait for the cluster: cluster-config/ gives them.
 # -----------------------------------------------------------------------------
 
 locals {
@@ -74,8 +73,8 @@ locals {
       principal_types = ["ServicePrincipal"]
     }
   }
-  # Private DNS Zone Contributor for AKS on the azmk8s zone: delegated in step 2e, on the zone
-  # itself (it lives in orion-np-dns-rg, not in the AKS resource group).
+  # Private DNS Zone Contributor for AKS on the azmk8s zone: delegated on the zone itself
+  # (it lives in orion-np-dns-rg, not in the AKS resource group).
 
   # The same lists, written the way the condition expects them: role GUIDs, quoted types.
   delegation_condition_values = {
