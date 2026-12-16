@@ -7,6 +7,8 @@
 #   NSG default rules                     https://learn.microsoft.com/azure/virtual-network/network-security-groups-overview
 #   Network policies for private endpoints https://learn.microsoft.com/azure/private-link/disable-private-endpoint-network-policy
 #   Default outbound access               https://learn.microsoft.com/azure/virtual-network/ip-services/default-outbound-access
+#   azurerm_private_endpoint              https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/private_endpoint
+#   Storage private endpoints             https://learn.microsoft.com/azure/storage/common/storage-private-endpoints
 
 # -----------------------------------------------------------------------------
 # Network of the runner: where the GitLab runner VM lives and the private endpoints
@@ -116,4 +118,34 @@ resource "azurerm_network_security_rule" "pe_allow_https_from_runner" {
   source_port_range           = "*"
   destination_address_prefix  = local.cicd_subnets["pe"].prefix
   destination_port_range      = "443"
+}
+
+# Private endpoint of each team's state storage, in the runner's network.
+# Problem: the state storages refuse the Internet (firewall open to the admin IP only), and
+#          the runner must read and lock the states of the pipelines it runs.
+# Answer:  a private endpoint: a network card with an address of this subnet (10.12.1.x)
+#          that stands for the storage account (blob service only). The traffic never leaves
+#          Azure's network and does not go through the storage firewall.
+# The private endpoint writes its own address in the blob zone (dns.tf): the runner resolves
+# the usual name of the storage account, nothing to change in the Terraform backends.
+resource "azurerm_private_endpoint" "state" {
+  for_each = local.state_storage_account_ids
+
+  name                          = "${each.key}-np-tfstate-st-pe"
+  resource_group_name           = azurerm_resource_group.cicd.name
+  location                      = local.location
+  subnet_id                     = azurerm_subnet.cicd["pe"].id
+  custom_network_interface_name = "${each.key}-np-tfstate-st-pe-nic" # Azure default: a random suffix
+
+  private_service_connection {
+    name                           = "${each.key}-np-tfstate-st-psc"
+    private_connection_resource_id = each.value
+    subresource_names              = ["blob"] # the blob service only, where the states are
+    is_manual_connection           = false    # approved at once: same owner on both sides
+  }
+
+  private_dns_zone_group {
+    name                 = "blob"
+    private_dns_zone_ids = [azurerm_private_dns_zone.private["blob"].id]
+  }
 }

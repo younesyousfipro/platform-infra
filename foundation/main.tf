@@ -23,13 +23,14 @@
 #   identities.tf  who the pipelines are: identities and their trust rules (OIDC)
 #   groups.tf      who the people are: team groups, members and rights
 #   vending.tf     what each pipeline receives: resource group, rights, roles it may grant
-#   network.tf     where the runner lives: its network, subnets and firewalls
-#   locals.tf      values used by several files: region
+#   network.tf     where the runner lives: its network, subnets, NSGs, state private endpoints
+#   dns.tf         private DNS zones, and their links to the runner's network
+#   locals.tf      values used by several files: region, state storage accounts
 #   main.tf        this map, and the current subscription (used by several files)
 # -----------------------------------------------------------------------------
 
 # Subscription of the az login session.
 # Problem: the full ID of a storage account or of the subscription itself contains the
-#          subscription ID (vending.tf, groups.tf).
+#          subscription ID (locals.tf, groups.tf).
 # Answer:  read it from the session instead of writing it in the code.
 data "azurerm_client_config" "current" {}
