@@ -8,8 +8,8 @@ locals {
   location = "francecentral"
 
   # Terraform state storage account of each team, created by bootstrap/.
-  # Used by vending.tf (each pipeline's right on its container) and network.tf (private
-  # endpoints of the runner).
+  # Used by vending.tf (each pipeline's right on its container), groups.tf (team rights) and
+  # network.tf (private endpoints of the runner).
   # Problem: looking the storage accounts up (data source) would copy their access keys
   #          into this state.
   # Answer:  build their IDs from their names and the current subscription.

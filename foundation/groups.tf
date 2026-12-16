@@ -36,7 +36,7 @@ locals {
     "platform-state" = {
       group = "orion-np-platform-grp"
       role  = "Storage Blob Data Contributor"
-      scope = "${local.subscription_scope}/resourceGroups/orion-np-tfstate-rg/providers/Microsoft.Storage/storageAccounts/oriontfstatenp7njx"
+      scope = local.state_storage_account_ids["orion"]
     }
     # Administers the shared cluster (the resource group holds that cluster only)
     "platform-cluster-admin" = {
@@ -55,6 +55,12 @@ locals {
       group = "microcrm-np-devops-grp"
       role  = "Key Vault Certificates Officer"
       scope = azurerm_resource_group.pipeline["microcrm-np-rg"].id
+    }
+    # Reads the team's state and releases a stuck state lock by hand
+    "microcrm-state" = {
+      group = "microcrm-np-devops-grp"
+      role  = "Storage Blob Data Contributor"
+      scope = local.state_storage_account_ids["microcrm"]
     }
   }
 }
