@@ -35,18 +35,10 @@ locals {
   # State container of each infra pipeline, created by bootstrap/.
   # Each entry reads: identity of the pipeline = where its state lives.
   # Problem: each pipeline must find its own state, and only its own.
-  # Answer:  one container per pipeline, in the storage account of its team.
+  # Answer:  one container per pipeline, in the storage account of its team (locals.tf).
   pipeline_state_containers = {
-    "orion-np-infra-id" = {
-      resource_group  = "orion-np-tfstate-rg"
-      storage_account = "oriontfstatenp7njx"
-      container       = "platform"
-    }
-    "microcrm-np-infra-id" = {
-      resource_group  = "microcrm-np-tfstate-rg"
-      storage_account = "microcrmtfstatenp7njx"
-      container       = "microcrm-infra"
-    }
+    "orion-np-infra-id"    = { team = "orion", container = "platform" }
+    "microcrm-np-infra-id" = { team = "microcrm", container = "microcrm-infra" }
   }
 
   # Roles each infra pipeline may grant, and to whom.
@@ -120,7 +112,7 @@ data "azurerm_storage_container" "pipeline_state" {
   for_each = local.pipeline_state_containers
 
   name               = each.value.container
-  storage_account_id = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/${each.value.resource_group}/providers/Microsoft.Storage/storageAccounts/${each.value.storage_account}"
+  storage_account_id = local.state_storage_account_ids[each.value.team]
 }
 
 # Right of each infra pipeline on its own state.
