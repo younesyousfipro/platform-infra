@@ -8,7 +8,6 @@
 #   AKS roles at resource group scope      https://learn.microsoft.com/azure/aks/concepts-identity
 #   Subscription vending (CAF)             https://learn.microsoft.com/azure/cloud-adoption-framework/ready/landing-zone/design-area/subscription-vending
 #   VNet peering permissions               https://learn.microsoft.com/azure/virtual-network/virtual-network-manage-peering
-#   moved block                            https://developer.hashicorp.com/terraform/language/moved
 
 # -----------------------------------------------------------------------------
 # Vending: what each pipeline receives before its first job.
@@ -281,17 +280,4 @@ resource "azurerm_role_assignment" "pipeline_role_delegation" {
      )
     )
   EOT
-}
-
-# The two delegations above were first keyed by identity, before a pipeline could delegate
-# in several places. moved renames them in the state: without it, Terraform would delete
-# and recreate them, and Azure may refuse the new one while the old one still exists.
-moved {
-  from = azurerm_role_assignment.pipeline_role_delegation["orion-np-infra-id"]
-  to   = azurerm_role_assignment.pipeline_role_delegation["platform-aks-rg"]
-}
-
-moved {
-  from = azurerm_role_assignment.pipeline_role_delegation["microcrm-np-infra-id"]
-  to   = azurerm_role_assignment.pipeline_role_delegation["microcrm-rg"]
 }
