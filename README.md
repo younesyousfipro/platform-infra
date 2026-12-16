@@ -6,7 +6,8 @@ pipeline qui les applique.
 
 | Dossier | Contenu | Appliqué par |
 |---|---|---|
-| `bootstrap/` | ce qui doit exister avant tout pipeline : stockage du state, identités des pipelines, runner GitLab | à la main, en local |
+| `bootstrap/` | stockage des states Terraform (un par équipe), jamais détruit | à la main, en local |
+| `foundation/` | ce qu'un pipeline ne peut pas créer lui-même : identités des pipelines, groupes, resource groups et droits, réseau et runner GitLab | à la main, en local |
 | `platform/` | réseaux, cluster AKS, passerelle, VM ELK | pipeline de ce dépôt |
 | `cluster-config/` | namespaces et droits dans le cluster | pipeline de ce dépôt |
 | `modules/` | modules Terraform réutilisables (`key-vault`, `linux-vm`) | — |
