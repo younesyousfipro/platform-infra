@@ -2,12 +2,24 @@
 # - https://docs.docker.com/engine/install/ubuntu/
 # - https://docs.ansible.com/ansible/latest/collections/ansible/builtin/deb822_repository_module.html
 # - https://docs.ansible.com/ansible/latest/collections/ansible/builtin/apt_module.html
+# - https://docs.gitlab.com/runner/install/linux-repository/
+# - https://docs.gitlab.com/ci/runners/runners_scope/
 ---
 # GitLab runner VM: Docker runs each CI job in its own container
+# Run with the runner token from the GitLab UI (glrt-...), never written in git:
+#   GITLAB_RUNNER_TOKEN=... ansible-playbook runner.yml
 - name: Configure the GitLab runner VM
   hosts: runner
   become: true
+  vars:
+    gitlab_runner_token: "{{ lookup('ansible.builtin.env', 'GITLAB_RUNNER_TOKEN') }}"
   tasks:
+    - name: Stop early if the runner token is missing
+      ansible.builtin.assert:
+        that: gitlab_runner_token | length > 0
+        fail_msg: GITLAB_RUNNER_TOKEN is empty, see the comment at the top of runner.yml
+        quiet: true
+
     # Docker's own repository, as in its install guide: Ubuntu's docker.io package lags behind
     - name: Add the Docker apt repository
       ansible.builtin.deb822_repository:
@@ -32,5 +44,36 @@
     - name: Start Docker now and at every boot
       ansible.builtin.service:
         name: docker
+        state: started
+        enabled: true
+
+    # Same pattern as Docker: the repository that GitLab's install script writes, without running the script
+    - name: Add the GitLab Runner apt repository
+      ansible.builtin.deb822_repository:
+        name: gitlab-runner
+        types: deb
+        uris: https://packages.gitlab.com/runner/gitlab-runner/ubuntu
+        suites: "{{ ansible_facts['distribution_release'] }}"
+        components: main
+        signed_by: https://packages.gitlab.com/gpgkey/gpg.key
+
+    - name: Install GitLab Runner
+      ansible.builtin.apt:
+        name: gitlab-runner
+        update_cache: true
+
+    # The file holds the runner token: root only, and kept out of Ansible's output
+    - name: Write the runner configuration
+      ansible.builtin.template:
+        src: config.toml.j2
+        dest: /etc/gitlab-runner/config.toml
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Start GitLab Runner now and at every boot
+      ansible.builtin.service:
+        name: gitlab-runner
         state: started
         enabled: true
