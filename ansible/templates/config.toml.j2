@@ -1,0 +1,24 @@
+# Docs: https://docs.gitlab.com/runner/configuration/advanced-configuration/
+
+# Written by Ansible (ansible/runner.yml): edit the template, not this file
+# GitLab Runner reloads this file within 3 seconds, no restart needed
+
+# One job at a time on a 2 vCPU / 8 GB VM
+concurrent = 1
+
+[[runners]]
+  # Tags, description and "run untagged jobs" live in the GitLab UI, not here
+  name = "orion-np-runner"
+  url = "https://gitlab.com"
+  token = "{{ gitlab_runner_token }}"
+  executor = "docker"
+
+  [runners.docker]
+    # Fallback only: every job of our pipelines names its own image
+    image = "alpine:latest"
+    # Never true: a privileged job is root on this VM, which also runs the
+    # infrastructure jobs. Image builds run on GitLab shared runners instead
+    # (see decisions.md in the microcrm repository, "Runner GitLab")
+    privileged = false
+    # Same cache volume as "gitlab-runner register" writes
+    volumes = ["/cache"]
