@@ -45,3 +45,12 @@ GITLAB_RUNNER_TOKEN=$(security find-generic-password -s orion-runner-token -w) a
 
 Un second passage doit finir à `changed=0`. Jeton perdu : *Reset authentication token* sur la page du
 runner, puis remplacer l'entrée du trousseau (même commande avec `-U`) et relancer le playbook.
+
+**Réglages dans GitLab** (page du runner, groupe `orion` → *Build* → *Runners*) : tag
+`orion-np-runner`, *Run untagged jobs* décoché (seuls les jobs qui demandent ce tag), *Protected*
+décoché (les pipelines de merge request doivent pouvoir l'utiliser).
+
+**Le runner ne fait jamais tourner de job root** : `privileged = false`, pas de socket Docker monté
+dans les jobs. Cette VM porte les accès à l'infra ; les builds d'images, qui ont besoin d'un moteur
+Docker root, tournent sur les runners partagés de GitLab. Un seul job à la fois (`concurrent = 1`,
+2 vCPU).
