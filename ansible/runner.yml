@@ -1,0 +1,36 @@
+# Docs:
+# - https://docs.docker.com/engine/install/ubuntu/
+# - https://docs.ansible.com/ansible/latest/collections/ansible/builtin/deb822_repository_module.html
+# - https://docs.ansible.com/ansible/latest/collections/ansible/builtin/apt_module.html
+---
+# GitLab runner VM: Docker runs each CI job in its own container
+- name: Configure the GitLab runner VM
+  hosts: runner
+  become: true
+  tasks:
+    # Docker's own repository, as in its install guide: Ubuntu's docker.io package lags behind
+    - name: Add the Docker apt repository
+      ansible.builtin.deb822_repository:
+        name: docker
+        types: deb
+        uris: https://download.docker.com/linux/ubuntu
+        suites: "{{ ansible_facts['distribution_release'] }}"
+        components: stable
+        signed_by: https://download.docker.com/linux/ubuntu/gpg
+        # The module needs this Python library on the VM, absent from the Ubuntu image
+        install_python_debian: true
+
+    # Engine only: job containers need no buildx or compose on the host
+    - name: Install Docker Engine
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+        update_cache: true
+
+    - name: Start Docker now and at every boot
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
