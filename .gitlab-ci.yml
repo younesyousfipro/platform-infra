@@ -5,12 +5,18 @@
 #   terraform fmt                      https://developer.hashicorp.com/terraform/cli/commands/fmt
 #   terraform validate                 https://developer.hashicorp.com/terraform/cli/commands/validate
 #   Running Terraform in automation    https://developer.hashicorp.com/terraform/tutorials/automation/automate-terraform
+#   terraform plan -out                https://developer.hashicorp.com/terraform/cli/commands/plan
+#   ID tokens (OIDC)                   https://docs.gitlab.com/ci/secrets/id_token_authentication/
+#   GitLab and Azure (OIDC)            https://docs.gitlab.com/ci/cloud_services/azure/
+#   azurerm with OIDC                  https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/guides/service_principal_oidc
+#   azurerm backend                    https://developer.hashicorp.com/terraform/language/backend/azurerm
 
-# Platform pipeline: checks the Terraform code of the whole repository.
+# Platform pipeline: checks the Terraform code of the whole repository, then applies
+# platform/ (cluster, gateway, ELK) once it is merged into main.
 #
 # bootstrap/ and foundation/ are applied by hand, never by this pipeline: they create
 # its runner, its identity and its rights. Their code is still checked here.
-# Nothing in this file talks to Azure.
+# Only the plan and apply jobs talk to Azure, on main only, without any stored secret.
 
 
 # ---------------------------------------------------------------------------
@@ -51,6 +57,8 @@ variables:
 
 stages:
   - validate   # format and syntax, without Azure
+  - plan       # main only: what would change in Azure
+  - apply      # main only, manual: apply the plan that was read
 
 
 # ---------------------------------------------------------------------------
@@ -77,3 +85,65 @@ validate:
   script:
     - terraform -chdir="$FOLDER" init -backend=false -input=false
     - terraform -chdir="$FOLDER" validate
+
+
+# ---------------------------------------------------------------------------
+# 4. Plan and apply platform/ (main only)
+# ---------------------------------------------------------------------------
+# Only code merged into main reaches Azure: Azure trusts this project's main branch
+# only (federated credential of orion-np-infra-id, foundation/identities.tf).
+# A person reads the plan in the job log, then starts "apply" by hand: that click is
+# the approval. apply runs the saved plan file, exactly what was read.
+
+# Common part of plan and apply: how the job logs in to Azure.
+# No password anywhere: GitLab signs a token for this job ("platform-infra, main"),
+# Azure checks it against the federated credential and lets the job act as
+# orion-np-infra-id, for the length of the job.
+# ARM_CLIENT_ID, ARM_TENANT_ID and ARM_SUBSCRIPTION_ID are protected project variables
+# (Settings > CI/CD > Variables): identifiers, not secrets, given to main only.
+.azure:
+  id_tokens:
+    # Read by Terraform as the OIDC token, provider and backend alike.
+    # aud: the audience written in the federated credential.
+    ARM_OIDC_TOKEN:
+      aud: api://AzureADTokenExchange
+  variables:
+    ARM_USE_OIDC: "true"
+    # No "az login" fallback: if OIDC fails, the error says why
+    ARM_USE_CLI: "false"
+  # Never cancelled by a newer push: a stopped apply leaves the state locked
+  interruptible: false
+
+# What would change in Azure, saved in tfplan.
+# init without -backend=false: this time the job opens the state, through the
+# private endpoint of the storage account.
+plan:
+  stage: plan
+  extends: .azure
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - terraform -chdir=platform init -input=false
+    - terraform -chdir=platform plan -input=false -out=tfplan
+  artifacts:
+    paths:
+      - platform/tfplan
+    # tfplan holds values in clear (secrets included): project members only,
+    # never the public of this public project
+    access: developer
+    # Read it and apply it the same day, or plan again
+    expire_in: 1 day
+
+# Apply the saved plan, started by hand after reading the plan log.
+# Terraform refuses a plan made on an older state (stale plan): plan again.
+# init again: the providers are downloaded the same way, pinned by the lock file.
+apply:
+  stage: apply
+  extends: .azure
+  needs: [plan]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+  script:
+    - terraform -chdir=platform init -input=false
+    - terraform -chdir=platform apply -input=false tfplan
