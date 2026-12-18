@@ -1,0 +1,79 @@
+# Docs:
+#   GitLab CI/CD YAML syntax           https://docs.gitlab.com/ci/yaml/
+#   Docker images in GitLab CI         https://docs.gitlab.com/ci/docker/using_docker_images/
+#   Official Terraform image           https://hub.docker.com/r/hashicorp/terraform
+#   terraform fmt                      https://developer.hashicorp.com/terraform/cli/commands/fmt
+#   terraform validate                 https://developer.hashicorp.com/terraform/cli/commands/validate
+#   Running Terraform in automation    https://developer.hashicorp.com/terraform/tutorials/automation/automate-terraform
+
+# Platform pipeline: checks the Terraform code of the whole repository.
+#
+# bootstrap/ and foundation/ are applied by hand, never by this pipeline: they create
+# its runner, its identity and its rights. Their code is still checked here.
+# Nothing in this file talks to Azure.
+
+
+# ---------------------------------------------------------------------------
+# 1. Pipeline triggers
+# ---------------------------------------------------------------------------
+# Same rules as the MicroCRM pipeline:
+# - a branch without a merge request is pushed -> checks
+# - a branch with a merge request is pushed -> checks, once (merge request pipeline)
+# - code is merged into main -> checks
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+
+# ---------------------------------------------------------------------------
+# 2. Settings shared by every job
+# ---------------------------------------------------------------------------
+
+default:
+  # A new push cancels the pipeline still running on the same branch
+  interruptible: true
+  # Orion's own runner (an Azure VM): no shared runner minutes. The VM must be
+  # started first, or jobs wait in "pending".
+  tags: [orion-np-runner]
+  # Same Terraform version everywhere: pinned here, "~> 1.17" in each folder
+  image:
+    name: hashicorp/terraform:1.17.3
+    entrypoint: [""]   # let GitLab run our script instead of the image's command
+
+variables:
+  # Terraform drops the hints meant for a person at a terminal
+  # ("run terraform apply now", for example)
+  TF_IN_AUTOMATION: "true"
+
+stages:
+  - validate   # format and syntax, without Azure
+
+
+# ---------------------------------------------------------------------------
+# 3. Checks
+# ---------------------------------------------------------------------------
+
+# Format: the same layout in every file, so a review only shows real changes.
+# -check changes nothing and fails if a file is not formatted; -diff shows the fix.
+# The fix on a laptop: terraform fmt -recursive
+fmt:
+  stage: validate
+  script:
+    - terraform fmt -check -diff -recursive
+
+# Syntax and consistency of each folder: wrong attribute, unknown variable,
+# missing provider. One job per folder, so the pipeline view names the broken one.
+# init -backend=false downloads the providers but never opens the state:
+# a branch reads nothing in Azure.
+validate:
+  stage: validate
+  parallel:
+    matrix:
+      - FOLDER: [bootstrap, foundation, modules/linux-vm]
+  script:
+    - terraform -chdir="$FOLDER" init -backend=false -input=false
+    - terraform -chdir="$FOLDER" validate
