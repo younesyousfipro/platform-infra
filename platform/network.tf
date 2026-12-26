@@ -4,6 +4,9 @@
 #   azurerm_subnet                         https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/subnet
 #   azurerm_network_security_group        https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/network_security_group
 #   azurerm_subnet_nsg_association        https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/subnet_network_security_group_association
+#   azurerm_virtual_network (data)         https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/data-sources/virtual_network
+#   azurerm_virtual_network_peering        https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/virtual_network_peering
+#   Virtual network peering                https://learn.microsoft.com/azure/virtual-network/virtual-network-peering-overview
 #   moved block                            https://developer.hashicorp.com/terraform/language/block/moved
 #   Default outbound access                https://learn.microsoft.com/azure/virtual-network/ip-services/default-outbound-access
 #   AKS outbound types                     https://learn.microsoft.com/azure/aks/egress-outboundtype
@@ -97,4 +100,54 @@ resource "azurerm_subnet_network_security_group_association" "platform" {
 
   subnet_id                 = azurerm_subnet.platform[each.key].id
   network_security_group_id = azurerm_network_security_group.platform[each.key].id
+}
+
+# -----------------------------------------------------------------------------
+# Peerings: one per flow between two VNets, nothing more.
+#
+# A peering is not transitive: with cicd-aks and aks-monitoring, the runner still cannot
+# reach ELK. Without a firewall to route between VNets, each flow gets its own peering.
+# A peering exists on both sides: one resource in each VNet, both needed for traffic to pass.
+# Defaults kept: the two VNets see each other; no forwarded traffic, no gateway transit
+# (only a hub with a firewall or a VPN gateway would need them).
+# -----------------------------------------------------------------------------
+
+# Network of the runner, created by foundation/, read by name.
+# This pipeline may add a peering to it (Network Contributor on this VNet only).
+data "azurerm_virtual_network" "cicd" {
+  name                = "orion-np-cicd-vnet"
+  resource_group_name = "orion-np-cicd-rg"
+}
+
+locals {
+  # Every VNet a peering may use, by short name: the three of this folder and the runner's.
+  peerable_vnets = merge(azurerm_virtual_network.platform, { cicd = data.azurerm_virtual_network.cicd })
+
+  # One entry per flow: a and b are the two VNets, the comment says who talks to whom.
+  peerings = {
+    cicd-aks        = { a = "cicd", b = "aks" }        # runner -> cluster API (deployments)
+    ingress-aks     = { a = "ingress", b = "aks" }     # gateway -> internal load balancer of the cluster
+    aks-monitoring  = { a = "aks", b = "monitoring" }  # logs -> ELK; log shipper -> ELK key vault
+    cicd-monitoring = { a = "cicd", b = "monitoring" } # Ansible -> ELK; runner -> ELK key vault
+  }
+}
+
+# Side a of each peering: from VNet a to VNet b.
+resource "azurerm_virtual_network_peering" "a_to_b" {
+  for_each = local.peerings
+
+  name                      = "orion-np-${each.value.a}-to-orion-np-${each.value.b}"
+  resource_group_name       = local.peerable_vnets[each.value.a].resource_group_name
+  virtual_network_name      = local.peerable_vnets[each.value.a].name
+  remote_virtual_network_id = local.peerable_vnets[each.value.b].id
+}
+
+# Side b of each peering: from VNet b back to VNet a.
+resource "azurerm_virtual_network_peering" "b_to_a" {
+  for_each = local.peerings
+
+  name                      = "orion-np-${each.value.b}-to-orion-np-${each.value.a}"
+  resource_group_name       = local.peerable_vnets[each.value.b].resource_group_name
+  virtual_network_name      = local.peerable_vnets[each.value.b].name
+  remote_virtual_network_id = local.peerable_vnets[each.value.a].id
 }
