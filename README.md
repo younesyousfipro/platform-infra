@@ -20,6 +20,46 @@ Helm) et
 (ressources Azure propres à MicroCRM).
 
 
+## Pipeline
+
+Tout changement de `platform/` passe par une merge request ; le pipeline l'applique avec sa
+propre identité Azure, **sans aucun secret stocké dans GitLab**.
+
+| Quand | Jobs | Accès à Azure |
+|---|---|---|
+| push sur une branche, merge request | `fmt` (mise en forme), `validate` (un job par dossier : `bootstrap`, `foundation`, `platform`, `modules/linux-vm`) | aucun : une branche ne lit jamais le state |
+| merge dans `main` | les mêmes, puis `plan` (enregistre `tfplan`), puis `apply` **manuel** | identité `orion-np-infra-id`, par OIDC |
+
+**Connexion à Azure (OIDC).** GitLab signe un jeton pour le job (« projet `platform-infra`,
+branche `main` ») ; Azure le compare à la règle de confiance de `orion-np-infra-id` et laisse le
+job agir sous cette identité le temps du job. Une autre branche ou un autre projet est refusé.
+Seuls trois identifiants sont dans GitLab (*Settings* → *CI/CD* → *Variables*, *Protected* +
+*Masked*) : `ARM_CLIENT_ID`, `ARM_TENANT_ID`, `ARM_SUBSCRIPTION_ID`.
+
+**Appliquer un changement :**
+
+1. démarrer le runner s'il est éteint : `az vm start -g orion-np-cicd-rg -n orion-np-runner-vm`
+   (sinon les jobs restent en *pending*) ;
+2. merge request verte, relue, fusionnée ;
+3. pipeline de `main` : lire le log du job `plan` (ce qui sera ajouté, modifié, **détruit**) ;
+4. lancer `apply` à la main : il applique ce fichier exact. Un plan périmé (state changé entre-temps)
+   est refusé : relancer le pipeline.
+
+`tfplan` contient des valeurs en clair : artefact réservé aux membres du projet (Developer et
+plus), gardé un jour.
+
+**Protections** : `main` n'accepte aucun push direct (*Allowed to push* : *No one*), seulement des
+merge requests au pipeline vert. C'est ce qui fait la valeur d'OIDC : Azure fait confiance à tout
+pipeline de `main`.
+
+**En secours** (pipeline indisponible) : une personne du groupe `orion-np-platform-grp` peut lancer
+`terraform plan` / `apply` dans `platform/` après `az login`, le même code sans changement. Son IP
+doit être ouverte sur le pare-feu du storage des states.
+
+`bootstrap/` et `foundation/` ne sont jamais appliqués par ce pipeline (ils créent son runner, son
+identité et ses droits) : appliqués à la main, une fois ; le pipeline vérifie quand même leur code.
+
+
 ## Configurer le runner GitLab (Ansible, en local)
 
 `ansible/runner.yml` installe Docker et GitLab Runner sur `orion-np-runner-vm` et l'inscrit comme
