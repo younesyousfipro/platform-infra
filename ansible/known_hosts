@@ -1,0 +1,5 @@
+# Docs: https://man.openbsd.org/sshd.8#SSH_KNOWN_HOSTS_FILE_FORMAT
+
+# Public SSH identity of the ELK VM, read through Azure. A recreated VM gets a new one: replace the line with the output of
+#   az vm run-command invoke -g orion-np-monitoring-rg -n orion-np-elk-vm --command-id RunShellScript --scripts "cat /etc/ssh/ssh_host_ed25519_key.pub"
+10.13.0.4 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFbwWPu3t8cLWw8AXB/wtLcGoT/EARUwHeD+xxMxBvga
