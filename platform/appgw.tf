@@ -3,6 +3,8 @@
 #   azurerm_user_assigned_identity         https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/user_assigned_identity
 #   Key vault certificates on the gateway  https://learn.microsoft.com/azure/application-gateway/key-vault-certs
 #   azurerm_network_security_rule          https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/network_security_rule
+#   azurerm_application_gateway            https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/application_gateway
+#   Components of a gateway                https://learn.microsoft.com/azure/application-gateway/application-gateway-components
 #   Traffic the gateway subnet must allow  https://learn.microsoft.com/azure/application-gateway/configuration-infrastructure#network-security-groups
 
 # -----------------------------------------------------------------------------
@@ -10,6 +12,9 @@
 #
 # It receives the requests from the Internet and passes them to the cluster, through the
 # peering between the ingress and aks VNets.
+# Ideally, it should be a WAF V2 gateway, but the Basic SKU is cheaper and enough for now.
+# A WAF V2 is able to read the content of each request and block known web attacks (SQL
+# injection, XSS). The NSG cannot: it only checks where a request comes from and its port.
 # -----------------------------------------------------------------------------
 
 # Public address of the gateway, with a free name given by Azure, since we own no domain:
@@ -89,4 +94,83 @@ resource "azurerm_network_security_rule" "appgw_deny_all_inbound" {
   source_port_range           = "*"
   destination_address_prefix  = "*"
   destination_port_range      = "*"
+}
+
+# The gateway. A request goes through its parts in this order:
+#   public address + port -> listener -> routing rule -> backend pool, with its HTTP settings
+# The pool is empty until an application is deployed: the gateway then answers 502.
+resource "azurerm_application_gateway" "appgw" {
+  name                = "orion-np-appgw"
+  resource_group_name = data.azurerm_resource_group.platform["ingress"].name
+  location            = data.azurerm_resource_group.platform["ingress"].location
+
+  # Basic: the cheapest, still in preview. At most 5 listeners, 5 pools and 5 rules, no firewall
+  # for web attacks (WAF).
+  sku {
+    name     = "Basic"
+    tier     = "Basic"
+    capacity = 1 # one instance, no spare
+  }
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.appgw.id]
+  }
+
+  # Subnet where Azure places the instances of the gateway.
+  gateway_ip_configuration {
+    name      = "appgw-subnet"
+    subnet_id = azurerm_subnet.platform["appgw"].id
+  }
+
+  # Where the requests arrive: the public address, on port 80.
+  frontend_ip_configuration {
+    name                 = "public"
+    public_ip_address_id = azurerm_public_ip.appgw.id
+  }
+
+  frontend_port {
+    name = "http"
+    port = 80
+  }
+
+  # Listener: waits for requests on this address and this port.
+  http_listener {
+    name                           = "http"
+    frontend_ip_configuration_name = "public"
+    frontend_port_name             = "http"
+    protocol                       = "Http"
+  }
+
+  # Backend pool: the addresses to send the requests to. None yet.
+  backend_address_pool {
+    name = "empty"
+  }
+
+  # How to talk to the addresses of a pool.
+  backend_http_settings {
+    name                  = "http"
+    port                  = 80 # port of the internal load balancer of the cluster
+    protocol              = "Http"
+    cookie_based_affinity = "Disabled" # any pod may answer any request
+  }
+
+  # Routing rule: everything the listener receives goes to the pool.
+  request_routing_rule {
+    name                       = "http"
+    priority                   = 100
+    rule_type                  = "Basic" # no choice by path; unrelated to the Basic SKU
+    http_listener_name         = "http"
+    backend_address_pool_name  = "empty"
+    backend_http_settings_name = "http"
+  }
+
+  # The NSG and its rules come first: Azure checks them when it creates the gateway.
+  depends_on = [
+    azurerm_subnet_network_security_group_association.platform,
+    azurerm_network_security_rule.appgw_allow_http,
+    azurerm_network_security_rule.appgw_allow_gateway_manager,
+    azurerm_network_security_rule.appgw_allow_load_balancer,
+    azurerm_network_security_rule.appgw_deny_all_inbound,
+  ]
 }
