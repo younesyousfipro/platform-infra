@@ -114,8 +114,23 @@ resource "azurerm_network_security_rule" "aks_allow_load_balancer" {
   destination_port_range      = "*"
 }
 
+# Lets the gateway reach the applications, in HTTP, through the internal load balancer of the
+# cluster, whose address is in this subnet.
+resource "azurerm_network_security_rule" "aks_allow_http_from_gateway" {
+  name                        = "allow-http-from-gateway"
+  resource_group_name         = azurerm_network_security_group.platform["aks"].resource_group_name
+  network_security_group_name = azurerm_network_security_group.platform["aks"].name
+  priority                    = 130
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_address_prefix       = local.subnets["appgw"].prefix
+  source_port_range           = "*"
+  destination_address_prefix  = local.subnets["aks"].prefix
+  destination_port_range      = "80"
+}
+
 # Refuses everything else, including the other peered VNets, which Azure lets in by default.
-# The rule for the gateway will come with the gateway.
 resource "azurerm_network_security_rule" "aks_deny_all_inbound" {
   name                        = "deny-all-inbound"
   resource_group_name         = azurerm_network_security_group.platform["aks"].resource_group_name
