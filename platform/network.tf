@@ -32,7 +32,7 @@ locals {
   # Subnets: short name = VNet, address range, and whether the NSG filters private endpoints
   # (same switch as the private endpoint subnet of the runner, in foundation/network.tf).
   subnets = {
-    aks           = { vnet = "aks", prefix = "10.10.0.0/24", private_endpoint_policies = "Disabled" }                           # AKS nodes
+    aks           = { vnet = "aks", prefix = "10.10.0.0/24", private_endpoint_policies = "NetworkSecurityGroupEnabled" }        # AKS nodes and private endpoint of the cluster API
     elk           = { vnet = "monitoring", prefix = "10.13.0.0/24", private_endpoint_policies = "Disabled" }                    # ELK VM
     monitoring-pe = { vnet = "monitoring", prefix = "10.13.1.0/24", private_endpoint_policies = "NetworkSecurityGroupEnabled" } # private endpoint of the ELK key vault
     appgw         = { vnet = "ingress", prefix = "10.14.0.0/24", private_endpoint_policies = "Disabled" }                       # gateway, alone: required by Azure, /24 recommended
