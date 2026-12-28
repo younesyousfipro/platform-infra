@@ -27,7 +27,7 @@ propre identité Azure, **sans aucun secret stocké dans GitLab**.
 
 | Quand | Jobs | Accès à Azure |
 |---|---|---|
-| push sur une branche, merge request | `fmt` (mise en forme), `validate` (un job par dossier : `bootstrap`, `foundation`, `platform`, `modules/linux-vm`) | aucun : une branche ne lit jamais le state |
+| push sur une branche, merge request | `fmt` (mise en forme), `validate` (un job par dossier : `bootstrap`, `foundation`, `platform`, `modules/key-vault`, `modules/linux-vm`) | aucun : une branche ne lit jamais le state |
 | merge dans `main` | les mêmes, puis `plan` (enregistre `tfplan`), puis `apply` **manuel** | identité `orion-np-infra-id`, par OIDC |
 
 **Connexion à Azure (OIDC).** GitLab signe un jeton pour le job (« projet `platform-infra`,
