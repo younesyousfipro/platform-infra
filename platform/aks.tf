@@ -4,6 +4,9 @@
 #   azurerm_private_dns_zone (data)        https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/data-sources/private_dns_zone
 #   azurerm_kubernetes_cluster             https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/kubernetes_cluster
 #   AKS private cluster, custom DNS zone   https://learn.microsoft.com/azure/aks/private-clusters
+#   azurerm_network_security_rule          https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/network_security_rule
+#   Traffic an AKS subnet must allow       https://learn.microsoft.com/azure/aks/concepts-network#custom-virtual-network-requirements
+#   NSG on private endpoints               https://learn.microsoft.com/azure/private-link/disable-private-endpoint-network-policy
 #   Azure CNI Overlay                      https://learn.microsoft.com/azure/aks/azure-cni-overlay
 #   Entra ID and Azure RBAC in AKS         https://learn.microsoft.com/azure/aks/manage-azure-rbac
 #   Node image automatic upgrade           https://learn.microsoft.com/azure/aks/auto-upgrade-node-os-image
@@ -15,7 +18,7 @@
 #   - the control plane (Kubernetes API, scheduler, etcd): run by Microsoft, outside our VNet;
 #   - the nodes (the VMs where the pods run): in our VNet, subnet aks.
 #
-# Order in this file: an identity for the cluster, its two rights, then the cluster.
+# Order in this file: an identity for the cluster, its two rights, the NSG rules, then the cluster.
 # -----------------------------------------------------------------------------
 
 # Identity of the cluster: the account AKS uses to change our network and our DNS zone.
@@ -50,6 +53,81 @@ resource "azurerm_role_assignment" "aks_dns" {
   role_definition_name = "Private DNS Zone Contributor"
   principal_id         = azurerm_user_assigned_identity.aks.principal_id
   principal_type       = "ServicePrincipal"
+}
+
+# Subnet of the runner. Already exists, created earlier by foundation/network.tf: this block
+# only looks it up by name, to get its address range.
+data "azurerm_subnet" "runner" {
+  name                 = "orion-np-runner-snet"
+  virtual_network_name = data.azurerm_virtual_network.cicd.name
+  resource_group_name  = data.azurerm_virtual_network.cicd.resource_group_name
+}
+
+locals {
+  # Addresses of the pods, used by the NSG and by the cluster below.
+  pod_cidr = "10.244.0.0/16"
+}
+
+# Nodes and pods talk freely to each other, as AKS requires. Filtering between pods is the job
+# of the network policies.
+resource "azurerm_network_security_rule" "aks_allow_internal" {
+  name                         = "allow-inside-cluster"
+  resource_group_name          = azurerm_network_security_group.platform["aks"].resource_group_name
+  network_security_group_name  = azurerm_network_security_group.platform["aks"].name
+  priority                     = 100
+  direction                    = "Inbound"
+  access                       = "Allow"
+  protocol                     = "*"
+  source_address_prefixes      = [local.subnets["aks"].prefix, local.pod_cidr]
+  source_port_range            = "*"
+  destination_address_prefixes = [local.subnets["aks"].prefix, local.pod_cidr]
+  destination_port_range       = "*"
+}
+
+# Lets the runner reach the cluster API, in HTTPS, to deploy.
+resource "azurerm_network_security_rule" "aks_allow_api_from_runner" {
+  name                        = "allow-api-from-runner"
+  resource_group_name         = azurerm_network_security_group.platform["aks"].resource_group_name
+  network_security_group_name = azurerm_network_security_group.platform["aks"].name
+  priority                    = 110
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_address_prefix       = data.azurerm_subnet.runner.address_prefixes[0]
+  source_port_range           = "*"
+  destination_address_prefix  = local.subnets["aks"].prefix
+  destination_port_range      = "443"
+}
+
+# Lets Azure check that the nodes behind the load balancers are alive.
+resource "azurerm_network_security_rule" "aks_allow_load_balancer" {
+  name                        = "allow-load-balancer-probes"
+  resource_group_name         = azurerm_network_security_group.platform["aks"].resource_group_name
+  network_security_group_name = azurerm_network_security_group.platform["aks"].name
+  priority                    = 120
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "*"
+  source_address_prefix       = "AzureLoadBalancer"
+  source_port_range           = "*"
+  destination_address_prefix  = "*"
+  destination_port_range      = "*"
+}
+
+# Refuses everything else, including the other peered VNets, which Azure lets in by default.
+# The rule for the gateway will come with the gateway.
+resource "azurerm_network_security_rule" "aks_deny_all_inbound" {
+  name                        = "deny-all-inbound"
+  resource_group_name         = azurerm_network_security_group.platform["aks"].resource_group_name
+  network_security_group_name = azurerm_network_security_group.platform["aks"].name
+  priority                    = 4000
+  direction                   = "Inbound"
+  access                      = "Deny"
+  protocol                    = "*"
+  source_address_prefix       = "*"
+  source_port_range           = "*"
+  destination_address_prefix  = "*"
+  destination_port_range      = "*"
 }
 
 # Reads the ID of our Entra ID tenant from the current login (pipeline or user).
@@ -112,16 +190,20 @@ resource "azurerm_kubernetes_cluster" "aks" {
     network_plugin_mode = "overlay"
     network_data_plane  = "cilium"
     network_policy      = "cilium"
-    pod_cidr            = "10.244.0.0/16"
+    pod_cidr            = local.pod_cidr
     service_cidr        = "10.0.0.0/16"
     dns_service_ip      = "10.0.0.10" # CoreDNS, inside service_cidr
   }
 
-  # Both rights must exist first: the cluster uses them while it is being created. The NSG
-  # must be attached first too, so that the nodes never run without it.
+  # Both rights must exist first: the cluster uses them while it is being created. The NSG and
+  # its rules come first too, so that the nodes never run without them.
   depends_on = [
     azurerm_role_assignment.aks_network,
     azurerm_role_assignment.aks_dns,
     azurerm_subnet_network_security_group_association.platform,
+    azurerm_network_security_rule.aks_allow_internal,
+    azurerm_network_security_rule.aks_allow_api_from_runner,
+    azurerm_network_security_rule.aks_allow_load_balancer,
+    azurerm_network_security_rule.aks_deny_all_inbound,
   ]
 }
