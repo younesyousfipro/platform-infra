@@ -27,7 +27,7 @@ propre identité Azure, **sans aucun secret stocké dans GitLab**.
 
 | Quand | Jobs | Accès à Azure |
 |---|---|---|
-| push sur une branche, merge request | `fmt` (mise en forme), `validate` (un job par dossier : `bootstrap`, `foundation`, `platform`, `modules/linux-vm`) | aucun : une branche ne lit jamais le state |
+| push sur une branche, merge request | `fmt` (mise en forme), `validate` (un job par dossier : `bootstrap`, `foundation`, `platform`, `modules/key-vault`, `modules/linux-vm`) | aucun : une branche ne lit jamais le state |
 | merge dans `main` | les mêmes, puis `plan` (enregistre `tfplan`), puis `apply` **manuel** | identité `orion-np-infra-id`, par OIDC |
 
 **Connexion à Azure (OIDC).** GitLab signe un jeton pour le job (« projet `platform-infra`,
@@ -94,3 +94,50 @@ décoché (les pipelines de merge request doivent pouvoir l'utiliser).
 dans les jobs. Cette VM porte les accès à l'infra ; les builds d'images, qui ont besoin d'un moteur
 Docker root, tournent sur les runners partagés de GitLab. Un seul job à la fois (`concurrent = 1`,
 2 vCPU).
+
+
+## Se connecter au cluster (`kubectl`)
+
+Le cluster `orion-np-aks` n'est pas joignable depuis Internet et n'a aucun compte local. Il faut
+passer deux contrôles : le **réseau** (tunnel SSH par le runner, seule machine autorisée à
+joindre l'API) et l'**identité** (Entra ID, membre de `orion-np-platform-grp`).
+
+```
+poste (kubectl) ══ tunnel SSH ══► runner ──► API du cluster (adresse privée, port 443)
+```
+
+Prérequis sur le poste :
+
+| Quoi | Pourquoi |
+|---|---|
+| l'alias SSH `orion-runner` (section précédente), depuis l'IP d'administration autorisée | ouvrir le tunnel |
+| une session `az login` d'un membre du groupe | obtenir un jeton Entra ID |
+| `kubectl`, à une version mineure d'écart au plus avec le cluster (1.36) | écart maximal pris en charge par Kubernetes |
+| `kubelogin` de Microsoft (`brew install Azure/kubelogin/kubelogin`, nom complet : un autre projet porte le même) | donner ce jeton à `kubectl` |
+
+**Une seule fois**, enregistrer le cluster dans un fichier à part (il ne contient aucun secret) :
+
+```sh
+export KUBECONFIG=~/.kube/orion-np
+az aks get-credentials -g orion-np-aks-rg -n orion-np-aks -f ~/.kube/orion-np
+kubelogin convert-kubeconfig -l azurecli                                      # jeton de la session az login
+kubectl config set-cluster orion-np-aks --proxy-url=socks5://localhost:1080   # passer par le tunnel
+```
+
+**Ensuite, à chaque fois :**
+
+```sh
+ssh -D 1080 -N orion-runner           # terminal 1 : le tunnel, à laisser ouvert (n'affiche rien)
+
+export KUBECONFIG=~/.kube/orion-np    # terminal 2
+kubectl get nodes
+```
+
+| Erreur | Cause probable |
+|---|---|
+| `connection refused` sur le port 1080 | le tunnel est fermé |
+| `Forbidden` | connecté, mais sans droit : vérifier le groupe |
+| délai dépassé | cluster arrêté (`az aks start -g orion-np-aks-rg -n orion-np-aks`) ou réseau |
+
+`az` et `kubectl` ne s'installent pas sur le runner : il exécute le code des pipelines, une session
+d'administrateur n'a rien à y faire.

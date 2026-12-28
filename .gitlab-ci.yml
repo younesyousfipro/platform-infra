@@ -81,7 +81,7 @@ validate:
   stage: validate
   parallel:
     matrix:
-      - FOLDER: [bootstrap, foundation, platform, modules/linux-vm]
+      - FOLDER: [bootstrap, foundation, platform, modules/key-vault, modules/linux-vm]
   script:
     - terraform -chdir="$FOLDER" init -backend=false -input=false
     - terraform -chdir="$FOLDER" validate

@@ -15,5 +15,11 @@ terraform {
       source  = "hashicorp/azurerm"
       version = "~> 5.16"
     }
+
+    # Creates the SSH key pair of the ELK VM
+    tls = {
+      source  = "hashicorp/tls"
+      version = "~> 4.4"
+    }
   }
 }
