@@ -22,13 +22,13 @@ Helm) et
 
 ## Pipeline
 
-Tout changement de `platform/` passe par une merge request ; le pipeline l'applique avec sa
-propre identité Azure, **sans aucun secret stocké dans GitLab**.
+Tout changement de `platform/` ou de la VM ELK passe par une merge request ; le pipeline l'applique
+avec sa propre identité Azure, **sans aucun secret stocké dans GitLab**.
 
 | Quand | Jobs | Accès à Azure |
 |---|---|---|
-| push sur une branche, merge request | `fmt` (mise en forme), `validate` (un job par dossier : `bootstrap`, `foundation`, `platform`, `modules/key-vault`, `modules/linux-vm`) | aucun : une branche ne lit jamais le state |
-| merge dans `main` | les mêmes, puis `plan` (enregistre `tfplan`), puis `apply` **manuel** | identité `orion-np-infra-id`, par OIDC |
+| push sur une branche, merge request | `fmt` (mise en forme), `validate` (un job par dossier : `bootstrap`, `foundation`, `platform`, `modules/key-vault`, `modules/linux-vm`), `ansible-lint` (playbooks) | aucun : une branche ne lit jamais le state |
+| merge dans `main` | les mêmes, puis `plan` (enregistre `tfplan`), `apply` **manuel**, et `configure-elk` (Ansible sur la VM ELK) dès qu'`apply` a réussi | identité `orion-np-infra-id`, par OIDC |
 
 **Connexion à Azure (OIDC).** GitLab signe un jeton pour le job (« projet `platform-infra`,
 branche `main` ») ; Azure le compare à la règle de confiance de `orion-np-infra-id` et laisse le
@@ -38,12 +38,14 @@ Seuls trois identifiants sont dans GitLab (*Settings* → *CI/CD* → *Variables
 
 **Appliquer un changement :**
 
-1. démarrer le runner s'il est éteint : `az vm start -g orion-np-cicd-rg -n orion-np-runner-vm`
-   (sinon les jobs restent en *pending*) ;
+1. démarrer les deux VMs si elles sont éteintes :
+   - runner, sinon les jobs restent en *pending* : `az vm start -g orion-np-cicd-rg -n orion-np-runner-vm`
+   - ELK, sinon `configure-elk` échoue (*unreachable*) : `az vm start -g orion-np-monitoring-rg -n orion-np-elk-vm` ;
 2. merge request verte, relue, fusionnée ;
 3. pipeline de `main` : lire le log du job `plan` (ce qui sera ajouté, modifié, **détruit**) ;
 4. lancer `apply` à la main : il applique ce fichier exact. Un plan périmé (state changé entre-temps)
-   est refusé : relancer le pipeline.
+   est refusé : relancer le pipeline ;
+5. `configure-elk` démarre seul. VM ELK oubliée : la démarrer, puis relancer ce job.
 
 `tfplan` contient des valeurs en clair : artefact réservé aux membres du projet (Developer et
 plus), gardé un jour.
@@ -71,7 +73,7 @@ Prérequis sur le poste :
 | Quoi | Pourquoi |
 |---|---|
 | ansible-core 2.22 (`pipx install ansible-core`) | dernière version, Python 3.13 à 3.15 sur le poste |
-| un alias `orion-runner` dans `~/.ssh/config` (IP publique du runner, `azureuser`, clé dédiée) | l'inventaire ne contient que ce nom : ni IP ni clé dans le dépôt |
+| un alias `orion-runner` dans `~/.ssh/config` (IP publique du runner, `azureuser`, clé dédiée) | pour le runner, l'inventaire ne contient que ce nom : son IP publique et sa clé restent sur le poste |
 | le jeton du runner (`glrt-…`) dans le trousseau macOS, entrée `orion-runner-token` | le jeton n'est jamais écrit dans le dépôt |
 
 Le runner se crée d'abord dans GitLab (groupe `orion` → *Build* → *Runners* → *Create group
@@ -94,6 +96,65 @@ décoché (les pipelines de merge request doivent pouvoir l'utiliser).
 dans les jobs. Cette VM porte les accès à l'infra ; les builds d'images, qui ont besoin d'un moteur
 Docker root, tournent sur les runners partagés de GitLab. Un seul job à la fois (`concurrent = 1`,
 2 vCPU).
+
+
+## Configurer la VM ELK (Ansible, par le pipeline)
+
+`ansible/elk.yml` décrit la VM `orion-np-elk-vm`. Le job `configure-elk` le lance après chaque `apply` :
+il lit la clé SSH dans le coffre `orion-np-elk-kv-7njx`, avec l'identité du pipeline. **Aucune clé dans
+GitLab**, et la copie du job disparaît avec lui.
+
+| Fichier | Contenu |
+|---|---|
+| `ansible/elk.yml` | ce qui doit être en place sur la VM |
+| `ansible/inventory.ini` | son adresse privée |
+| `ansible/known_hosts` | son identité SSH (clé publique) : le job refuse toute autre machine |
+
+**Si la VM est recréée**, son identité change et `configure-elk` échoue (*host key verification failed*).
+Relever la nouvelle clé par Azure (commande en tête de `known_hosts`), remplacer la ligne, merge request.
+
+
+## Se connecter à la VM ELK (SSH)
+
+La VM n'accepte SSH que depuis le runner, et sa clé est dans un coffre fermé à Internet : le runner
+sert de passage pour les deux.
+
+```
+poste ── tunnel par le runner ──► coffre ELK  (lire la clé)
+poste ── rebond par le runner ──► VM ELK      (se connecter)
+```
+
+Prérequis : l'alias `orion-runner` (section sur le runner) et une session `az login` d'un membre de
+`orion-np-platform-grp`.
+
+**Une seule fois**, dans `~/.ssh/config` :
+
+```
+Host orion-elk 10.13.0.4
+    HostName 10.13.0.4
+    User azureuser
+    ProxyJump orion-runner
+    IdentityFile ~/.ssh/orion-elk
+    IdentitiesOnly yes
+```
+
+**Ensuite, à chaque fois :**
+
+```sh
+ssh -D 1080 -N orion-runner           # terminal 1 : le tunnel, à laisser ouvert (n'affiche rien)
+
+HTTPS_PROXY=socks5h://localhost:1080 az keyvault secret download \
+  --vault-name orion-np-elk-kv-7njx --name elk-ssh-private-key --file ~/.ssh/orion-elk   # terminal 2
+chmod 600 ~/.ssh/orion-elk
+ssh orion-elk
+
+# à la fin : la clé ne reste que dans le coffre
+ssh-add -d ~/.ssh/orion-elk           # l'agent SSH peut l'avoir gardée en mémoire
+rm ~/.ssh/orion-elk
+```
+
+Tant que la clé est sur le poste, `ansible-playbook elk.yml` (depuis `ansible/`) essaie un changement
+avant de le pousser.
 
 
 ## Se connecter au cluster (`kubectl`)

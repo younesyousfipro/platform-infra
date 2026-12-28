@@ -10,13 +10,19 @@
 #   GitLab and Azure (OIDC)            https://docs.gitlab.com/ci/cloud_services/azure/
 #   azurerm with OIDC                  https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/guides/service_principal_oidc
 #   azurerm backend                    https://developer.hashicorp.com/terraform/language/backend/azurerm
+#   ansible-lint                       https://docs.ansible.com/projects/lint/usage/
+#   Ansible configuration file         https://docs.ansible.com/ansible/latest/reference_appendices/config.html
+#   az login                           https://learn.microsoft.com/cli/azure/reference-index#az-login
+#   az keyvault secret download        https://learn.microsoft.com/cli/azure/keyvault/secret#az-keyvault-secret-download
+#   Official Python image              https://hub.docker.com/_/python
 
-# Platform pipeline: checks the Terraform code of the whole repository, then applies
-# platform/ (cluster, gateway, ELK) once it is merged into main.
+# Platform pipeline: checks the Terraform and Ansible code of the whole repository. Once it is
+# merged into main, applies platform/ (cluster, gateway, ELK), then configures the ELK VM.
 #
 # bootstrap/ and foundation/ are applied by hand, never by this pipeline: they create
 # its runner, its identity and its rights. Their code is still checked here.
-# Only the plan and apply jobs talk to Azure, on main only, without any stored secret.
+# Only the plan, apply and configure-elk jobs talk to Azure, on main only, without any
+# stored secret.
 
 
 # ---------------------------------------------------------------------------
@@ -59,6 +65,7 @@ stages:
   - validate   # format and syntax, without Azure
   - plan       # main only: what would change in Azure
   - apply      # main only, manual: apply the plan that was read
+  - configure  # main only, after apply: set up what runs on the VMs
 
 
 # ---------------------------------------------------------------------------
@@ -86,6 +93,24 @@ validate:
     - terraform -chdir="$FOLDER" init -backend=false -input=false
     - terraform -chdir="$FOLDER" validate
 
+# Common part of the Ansible jobs: the same image and the same version as on the laptop.
+.ansible:
+  image: python:3.14.11-slim
+  variables:
+    ANSIBLE_CORE_VERSION: "2.22.1"
+    # GitLab checks out the code in a folder anyone can write to, where Ansible ignores
+    # ansible.cfg unless it is named here
+    ANSIBLE_CONFIG: $CI_PROJECT_DIR/ansible/ansible.cfg
+
+# Playbooks: syntax and good practices, without connecting to any VM.
+ansible-lint:
+  stage: validate
+  extends: .ansible
+  script:
+    - pip install --quiet "ansible-core==$ANSIBLE_CORE_VERSION" ansible-lint==26.11.1
+    - cd ansible
+    - ansible-lint runner.yml elk.yml
+
 
 # ---------------------------------------------------------------------------
 # 4. Plan and apply platform/ (main only)
@@ -95,7 +120,7 @@ validate:
 # A person reads the plan in the job log, then starts "apply" by hand: that click is
 # the approval. apply runs the saved plan file, exactly what was read.
 
-# Common part of plan and apply: how the job logs in to Azure.
+# Common part of plan, apply and configure-elk: how the job proves who it is to Azure.
 # No password anywhere: GitLab signs a token for this job ("platform-infra, main"),
 # Azure checks it against the federated credential and lets the job act as
 # orion-np-infra-id, for the length of the job.
@@ -147,3 +172,29 @@ apply:
   script:
     - terraform -chdir=platform init -input=false
     - terraform -chdir=platform apply -input=false tfplan
+
+
+# ---------------------------------------------------------------------------
+# 5. Configure the ELK VM (main only)
+# ---------------------------------------------------------------------------
+
+# Puts the ELK VM in the state described by ansible/elk.yml, after each apply.
+# The VM must be started first, or the job fails: unreachable.
+# The SSH key comes from the key vault of ELK. It goes to /tmp, which disappears with the job:
+# the project folder stays on the runner from one job to the next.
+configure-elk:
+  stage: configure
+  extends: [.azure, .ansible]
+  needs: [apply]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-client
+    - pip install --quiet "ansible-core==$ANSIBLE_CORE_VERSION" azure-cli==2.94.1
+    - az login --service-principal --username "$ARM_CLIENT_ID" --tenant "$ARM_TENANT_ID"
+      --federated-token "$ARM_OIDC_TOKEN" --output none
+    - az keyvault secret download --vault-name orion-np-elk-kv-7njx --name elk-ssh-private-key
+      --file /tmp/elk_key
+    - chmod 600 /tmp/elk_key   # ssh refuses a key that others can read
+    - cd ansible
+    - ansible-playbook --private-key /tmp/elk_key elk.yml

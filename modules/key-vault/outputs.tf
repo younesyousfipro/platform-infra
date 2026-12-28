@@ -4,11 +4,11 @@
 # Values given back once the vault is created, for the code that comes next.
 
 # Used to store a secret in the vault.
-# depends_on: wait for the private endpoint, because the vault cannot be reached without it.
+# depends_on: wait until the private endpoint works, because the vault cannot be reached without it.
 output "id" {
   description = "ID of the vault"
   value       = azurerm_key_vault.this.id
-  depends_on  = [azurerm_private_endpoint.this]
+  depends_on  = [time_sleep.private_endpoint_ready]
 }
 
 # Used to read a secret from the vault (az keyvault secret show).

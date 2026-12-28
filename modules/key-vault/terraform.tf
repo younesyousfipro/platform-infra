@@ -9,5 +9,11 @@ terraform {
       source  = "hashicorp/azurerm"
       version = ">= 5.16"
     }
+
+    # Waits between two steps (time_sleep in main.tf)
+    time = {
+      source  = "hashicorp/time"
+      version = ">= 0.14"
+    }
   }
 }
