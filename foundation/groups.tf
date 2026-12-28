@@ -22,7 +22,7 @@ locals {
   # Problem: a person needs more room than a pipeline (read logs, fix by hand, apply
   #          bootstrap/ and foundation/), but the right must stay with the team, not the person.
   # Answer:  rights given to the groups below; joining a team = one line in members.
-  # Writer on the MicroCRM namespaces comes with cluster-config/ (the namespaces do not exist yet).
+  # Writer on the MicroCRM namespaces is given by cluster-config/, which creates them.
   subscription_scope = "/subscriptions/${data.azurerm_client_config.current.subscription_id}"
 
   team_rights = {
@@ -61,6 +61,13 @@ locals {
       group = "microcrm-np-devops-grp"
       role  = "Key Vault Certificates Officer"
       scope = azurerm_resource_group.pipeline["microcrm-np-rg"].id
+    }
+    # Downloads the connection file of the cluster (kubeconfig). Alone, it opens nothing: the
+    # rights inside come with the namespaces (cluster-config/)
+    "microcrm-cluster-user" = {
+      group = "microcrm-np-devops-grp"
+      role  = "Azure Kubernetes Service Cluster User Role"
+      scope = azurerm_resource_group.pipeline["orion-np-aks-rg"].id
     }
     # Reads the team's state and releases a stuck state lock by hand
     "microcrm-state" = {
