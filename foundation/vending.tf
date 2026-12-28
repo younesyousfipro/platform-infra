@@ -6,6 +6,7 @@
 #   Delegate role assignments (conditions) https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-examples
 #   Azure built-in roles                   https://learn.microsoft.com/azure/role-based-access-control/built-in-roles
 #   AKS roles at resource group scope      https://learn.microsoft.com/azure/aks/concepts-identity
+#   Key vault roles                        https://learn.microsoft.com/azure/key-vault/general/rbac-guide
 #   Subscription vending (CAF)             https://learn.microsoft.com/azure/cloud-adoption-framework/ready/landing-zone/design-area/subscription-vending
 #   VNet peering permissions               https://learn.microsoft.com/azure/virtual-network/virtual-network-manage-peering
 
@@ -212,6 +213,16 @@ resource "azurerm_role_assignment" "pipeline_network" {
 resource "azurerm_role_assignment" "platform_cluster_admin" {
   scope                = azurerm_resource_group.pipeline["orion-np-aks-rg"].id
   role_definition_name = "Azure Kubernetes Service RBAC Cluster Admin"
+  principal_id         = azurerm_user_assigned_identity.pipeline["orion-np-infra-id"].principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+# Lets the platform pipeline write and read the secrets of the ELK key vault: Contributor
+# creates the vault but gives no access to its secrets.
+# Kept in foundation/, which is applied by hand: the pipeline cannot extend its own rights.
+resource "azurerm_role_assignment" "platform_elk_secrets" {
+  scope                = azurerm_resource_group.pipeline["orion-np-monitoring-rg"].id
+  role_definition_name = "Key Vault Secrets Officer"
   principal_id         = azurerm_user_assigned_identity.pipeline["orion-np-infra-id"].principal_id
   principal_type       = "ServicePrincipal"
 }

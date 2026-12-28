@@ -44,6 +44,12 @@ locals {
       role  = "Azure Kubernetes Service RBAC Cluster Admin"
       scope = azurerm_resource_group.pipeline["orion-np-aks-rg"].id
     }
+    # Reads the ELK secrets (SSH key), which Owner does not allow; only the pipeline writes them
+    "platform-elk-secrets" = {
+      group = "orion-np-platform-grp"
+      role  = "Key Vault Secrets User"
+      scope = azurerm_resource_group.pipeline["orion-np-monitoring-rg"].id
+    }
     # MicroCRM team: sees its infrastructure, the pipeline changes it
     "microcrm-reader" = {
       group = "microcrm-np-devops-grp"
