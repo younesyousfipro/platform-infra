@@ -4,6 +4,7 @@
 #   azurerm_client_config (data)  https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/data-sources/client_config
 #   Key vault network security    https://learn.microsoft.com/azure/key-vault/general/network-security
 #   Soft delete, purge protection https://learn.microsoft.com/azure/key-vault/general/soft-delete-overview
+#   time_sleep                    https://registry.terraform.io/providers/hashicorp/time/0.14.2/docs/resources/sleep
 #   Key vault roles               https://learn.microsoft.com/azure/key-vault/general/rbac-guide
 
 # -----------------------------------------------------------------------------
@@ -65,4 +66,12 @@ resource "azurerm_private_endpoint" "this" {
     name                 = "vaultcore"
     private_dns_zone_ids = [var.private_dns_zone_id]
   }
+}
+
+# Waits before the first secret is written: a machine that already looked up the name of the vault
+# keeps its public address for up to 60 seconds, and the vault refuses whoever comes that way.
+resource "time_sleep" "private_endpoint_ready" {
+  create_duration = "90s"
+
+  depends_on = [azurerm_private_endpoint.this]
 }
