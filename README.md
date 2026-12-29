@@ -22,13 +22,18 @@ Helm) et
 
 ## Pipeline
 
-Tout changement de `platform/` ou de la VM ELK passe par une merge request ; le pipeline l'applique
+Tout changement de `platform/`, de `cluster-config/` ou de la VM ELK passe par une merge request ; le pipeline l'applique
 avec sa propre identité Azure, **sans aucun secret stocké dans GitLab**.
 
 | Quand | Jobs | Accès à Azure |
 |---|---|---|
-| push sur une branche, merge request | `fmt` (mise en forme), `validate` (un job par dossier : `bootstrap`, `foundation`, `platform`, `modules/key-vault`, `modules/linux-vm`), `ansible-lint` (playbooks) | aucun : une branche ne lit jamais le state |
-| merge dans `main` | les mêmes, puis `plan` (enregistre `tfplan`), `apply` **manuel**, et `configure-elk` (Ansible sur la VM ELK) dès qu'`apply` a réussi | identité `orion-np-infra-id`, par OIDC |
+| push sur une branche, merge request | `fmt` (mise en forme), `validate` (un job par dossier : `bootstrap`, `foundation`, `platform`, `cluster-config`, `modules/key-vault`, `modules/linux-vm`), `ansible-lint` (playbooks) | aucun : une branche ne lit jamais le state |
+| merge dans `main` | les mêmes, puis les jobs ci-dessous | identité `orion-np-infra-id`, par OIDC |
+
+```
+plan-platform ─► apply-platform (manuel) ─┬─► configure-elk
+                                          └─► plan-cluster-config ─► apply-cluster-config (manuel)
+```
 
 **Connexion à Azure (OIDC).** GitLab signe un jeton pour le job (« projet `platform-infra`,
 branche `main` ») ; Azure le compare à la règle de confiance de `orion-np-infra-id` et laisse le
@@ -38,17 +43,19 @@ Seuls trois identifiants sont dans GitLab (*Settings* → *CI/CD* → *Variables
 
 **Appliquer un changement :**
 
-1. démarrer les deux VMs si elles sont éteintes :
+1. démarrer ce qui est éteint :
    - runner, sinon les jobs restent en *pending* : `az vm start -g orion-np-cicd-rg -n orion-np-runner-vm`
-   - ELK, sinon `configure-elk` échoue (*unreachable*) : `az vm start -g orion-np-monitoring-rg -n orion-np-elk-vm` ;
+   - ELK, sinon `configure-elk` échoue (*unreachable*) : `az vm start -g orion-np-monitoring-rg -n orion-np-elk-vm`
+   - cluster, sinon `plan-cluster-config` échoue : `az aks start -g orion-np-aks-rg -n orion-np-aks` ;
 2. merge request verte, relue, fusionnée ;
-3. pipeline de `main` : lire le log du job `plan` (ce qui sera ajouté, modifié, **détruit**) ;
-4. lancer `apply` à la main : il applique ce fichier exact. Un plan périmé (state changé entre-temps)
-   est refusé : relancer le pipeline ;
-5. `configure-elk` démarre seul. VM ELK oubliée : la démarrer, puis relancer ce job.
+3. pipeline de `main` : lire le log de `plan-platform` (ce qui sera ajouté, modifié, **détruit**) ;
+4. lancer `apply-platform` à la main : il applique ce fichier exact. Un plan périmé (state changé
+   entre-temps) est refusé : relancer le pipeline ;
+5. `configure-elk` et `plan-cluster-config` démarrent seuls ; lire ce second plan, puis lancer
+   `apply-cluster-config`. Machine oubliée : la démarrer, puis relancer le job rouge.
 
-`tfplan` contient des valeurs en clair : artefact réservé aux membres du projet (Developer et
-plus), gardé un jour.
+Les fichiers `tfplan` contiennent des valeurs en clair : artefacts réservés aux membres du projet (Developer et
+plus), gardés un jour.
 
 **Protections** : `main` n'accepte aucun push direct (*Allowed to push* : *No one*), seulement des
 merge requests au pipeline vert. C'est ce qui fait la valeur d'OIDC : Azure fait confiance à tout
@@ -60,6 +67,33 @@ doit être ouverte sur le pare-feu du storage des states.
 
 `bootstrap/` et `foundation/` ne sont jamais appliqués par ce pipeline (ils créent son runner, son
 identité et ses droits) : appliqués à la main, une fois ; le pipeline vérifie quand même leur code.
+
+
+## Namespaces et droits (`cluster-config/`)
+
+Chaque application reçoit un namespace par environnement, avec les droits dessus. Son pipeline et son
+équipe y déploient, et ne peuvent rien faire dans le reste du cluster.
+
+| Namespace | Qui y déploie (rôle *AKS RBAC Writer*) |
+|---|---|
+| `microcrm-dev`, `microcrm-staging` | `microcrm-np-deploy-id` (pipeline `microcrm`), `microcrm-np-devops-grp` (dépannage ponctuel) |
+
+- **Ajouter un namespace** : une ligne dans `cluster-config/namespaces.tf`, merge request.
+- **En retirer un supprime tout ce qui tourne dedans.**
+- Chaque namespace refuse les pods privilégiés (*Pod Security* `baseline`).
+- Si `foundation/` est recréé, remplacer les deux identifiants de `cluster-config/rights.tf`
+  (commandes dans le fichier).
+
+**Essayer un changement avant de le pousser** (sans l'appliquer), avec le tunnel et les prérequis de
+« Se connecter au cluster » :
+
+```sh
+cd cluster-config
+export AAD_LOGIN_METHOD=azurecli                # se connecter avec la session az login
+export KUBE_PROXY_URL=socks5://localhost:1080   # joindre le cluster par le tunnel
+terraform init
+terraform plan
+```
 
 
 ## Configurer le runner GitLab (Ansible, en local)
