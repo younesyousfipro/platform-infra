@@ -69,6 +69,21 @@ doit être ouverte sur le pare-feu du storage des states.
 identité et ses droits) : appliqués à la main, une fois ; le pipeline vérifie quand même leur code.
 
 
+## Modules partagés (`modules/`)
+
+Les autres dépôts appellent un module par un **tag Git** : ils gardent leur version tant qu'ils ne
+changent pas le tag, même si le module évolue ici. `platform/` et `foundation/` l'appellent par son
+chemin (`../modules/…`), donc toujours dans sa dernière version.
+
+```hcl
+source = "git::https://gitlab.com/younesyousfipro-group/orion/platform-infra.git//modules/key-vault?ref=modules-v1.0.0"
+```
+
+**Publier une version**, une fois le module fusionné dans `main` : `git tag -a modules-vX.Y.Z -m "…"`,
+puis `git push origin modules-vX.Y.Z`. Un tag publié ne se déplace jamais : une correction = un
+nouveau tag.
+
+
 ## Namespaces et droits (`cluster-config/`)
 
 Chaque application reçoit un namespace par environnement, avec les droits dessus. Son pipeline et son
@@ -81,8 +96,8 @@ Chaque application reçoit un namespace par environnement, avec les droits dessu
 - **Ajouter un namespace** : une ligne dans `cluster-config/namespaces.tf`, merge request.
 - **En retirer un supprime tout ce qui tourne dedans.**
 - Chaque namespace refuse les pods privilégiés (*Pod Security* `baseline`).
-- Si `foundation/` est recréé, remplacer les deux identifiants de `cluster-config/rights.tf`
-  (commandes dans le fichier).
+- Si `foundation/` est recréé, remplacer les deux identifiants de `cluster-config/rights.tf` et celui de
+  `platform/network.tf` (commandes dans les fichiers).
 
 **Essayer un changement avant de le pousser** (sans l'appliquer), avec le tunnel et les prérequis de
 « Se connecter au cluster » :
