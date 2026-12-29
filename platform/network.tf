@@ -7,6 +7,8 @@
 #   azurerm_virtual_network (data)         https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/data-sources/virtual_network
 #   azurerm_virtual_network_peering        https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/virtual_network_peering
 #   Virtual network peering                https://learn.microsoft.com/azure/virtual-network/virtual-network-peering-overview
+#   azurerm_role_assignment                https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/role_assignment
+#   VNet peering permissions               https://learn.microsoft.com/azure/virtual-network/virtual-network-manage-peering
 #   moved block                            https://developer.hashicorp.com/terraform/language/block/moved
 #   Default outbound access                https://learn.microsoft.com/azure/virtual-network/ip-services/default-outbound-access
 #   AKS outbound types                     https://learn.microsoft.com/azure/aks/egress-outboundtype
@@ -150,4 +152,17 @@ resource "azurerm_virtual_network_peering" "b_to_a" {
   resource_group_name       = local.peerable_vnets[each.value.b].resource_group_name
   virtual_network_name      = local.peerable_vnets[each.value.b].name
   remote_virtual_network_id = local.peerable_vnets[each.value.a].id
+}
+
+# Lets the MicroCRM pipeline connect its own VNet to the ingress VNet, so that the gateway can
+# read the TLS certificate in the MicroCRM key vault. The peering itself is created by the
+# repository microcrm-infra, because a peering needs both VNets and the MicroCRM one comes last.
+resource "azurerm_role_assignment" "microcrm_ingress_peering" {
+  scope                = azurerm_virtual_network.platform["ingress"].id
+  role_definition_name = "Network Contributor"
+  # Identity microcrm-np-infra-id, written as an ID because this pipeline may not read the
+  # resource group of the identities; an ID is not a secret. To change if foundation/ is recreated:
+  #   az identity show -g orion-np-identity-rg -n microcrm-np-infra-id --query principalId
+  principal_id   = "828e71f8-a45b-4396-b859-a4d577faca57"
+  principal_type = "ServicePrincipal" # required by the condition on this pipeline (foundation/vending.tf)
 }
