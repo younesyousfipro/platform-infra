@@ -15,14 +15,15 @@
 #   az login                           https://learn.microsoft.com/cli/azure/reference-index#az-login
 #   az keyvault secret download        https://learn.microsoft.com/cli/azure/keyvault/secret#az-keyvault-secret-download
 #   Official Python image              https://hub.docker.com/_/python
+#   kubelogin (OIDC login to AKS)      https://azure.github.io/kubelogin/concepts/login-modes/workloadidentity.html
 
 # Platform pipeline: checks the Terraform and Ansible code of the whole repository. Once it is
-# merged into main, applies platform/ (cluster, gateway, ELK), then configures the ELK VM.
+# merged into main, applies platform/ (cluster, gateway, ELK), then configures the ELK VM
+# and applies cluster-config/ (namespaces and rights inside the cluster).
 #
 # bootstrap/ and foundation/ are applied by hand, never by this pipeline: they create
 # its runner, its identity and its rights. Their code is still checked here.
-# Only the plan, apply and configure-elk jobs talk to Azure, on main only, without any
-# stored secret.
+# Only the jobs after "validate" talk to Azure, on main only, without any stored secret.
 
 
 # ---------------------------------------------------------------------------
@@ -66,6 +67,7 @@ stages:
   - plan       # main only: what would change in Azure
   - apply      # main only, manual: apply the plan that was read
   - configure  # main only, after apply: set up what runs on the VMs
+  - cluster    # main only, after apply: plan, then manual apply, inside the cluster
 
 
 # ---------------------------------------------------------------------------
@@ -88,7 +90,7 @@ validate:
   stage: validate
   parallel:
     matrix:
-      - FOLDER: [bootstrap, foundation, platform, modules/key-vault, modules/linux-vm]
+      - FOLDER: [bootstrap, foundation, platform, cluster-config, modules/key-vault, modules/linux-vm]
   script:
     - terraform -chdir="$FOLDER" init -backend=false -input=false
     - terraform -chdir="$FOLDER" validate
@@ -117,10 +119,10 @@ ansible-lint:
 # ---------------------------------------------------------------------------
 # Only code merged into main reaches Azure: Azure trusts this project's main branch
 # only (federated credential of orion-np-infra-id, foundation/identities.tf).
-# A person reads the plan in the job log, then starts "apply" by hand: that click is
-# the approval. apply runs the saved plan file, exactly what was read.
+# A person reads the plan in the job log, then starts "apply-platform" by hand: that click
+# is the approval. It runs the saved plan file, exactly what was read.
 
-# Common part of plan, apply and configure-elk: how the job proves who it is to Azure.
+# Common part of every job that talks to Azure: how the job proves who it is to Azure.
 # No password anywhere: GitLab signs a token for this job ("platform-infra, main"),
 # Azure checks it against the federated credential and lets the job act as
 # orion-np-infra-id, for the length of the job.
@@ -142,7 +144,7 @@ ansible-lint:
 # What would change in Azure, saved in tfplan.
 # init without -backend=false: this time the job opens the state, through the
 # private endpoint of the storage account.
-plan:
+plan-platform:
   stage: plan
   extends: .azure
   rules:
@@ -162,10 +164,10 @@ plan:
 # Apply the saved plan, started by hand after reading the plan log.
 # Terraform refuses a plan made on an older state (stale plan): plan again.
 # init again: the providers are downloaded the same way, pinned by the lock file.
-apply:
+apply-platform:
   stage: apply
   extends: .azure
-  needs: [plan]
+  needs: [plan-platform]
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       when: manual
@@ -185,7 +187,7 @@ apply:
 configure-elk:
   stage: configure
   extends: [.azure, .ansible]
-  needs: [apply]
+  needs: [apply-platform]
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
@@ -198,3 +200,59 @@ configure-elk:
     - chmod 600 /tmp/elk_key   # ssh refuses a key that others can read
     - cd ansible
     - ansible-playbook --private-key /tmp/elk_key elk.yml
+
+
+# ---------------------------------------------------------------------------
+# 6. Plan and apply cluster-config/ (main only)
+# ---------------------------------------------------------------------------
+# These jobs create the MicroCRM namespaces and their rights inside the AKS cluster. They wait
+# for apply-platform, the job that creates the cluster, and need it to be started
+# (az aks start).
+
+# Common part of both jobs: installs kubelogin.
+# kubelogin is a Microsoft program, used by Terraform to log in to the cluster with an Entra ID
+# token (cluster-config/providers.tf). The Terraform image does not include it, so the job
+# downloads it, then checks its fingerprint (SHA256): a modified file stops the job.
+.cluster:
+  extends: .azure # copies the .azure configuration into this template
+  variables:
+    KUBELOGIN_VERSION: v0.2.23
+    KUBELOGIN_SHA256: d4c6f4f6aef1bbbc187c4ce818946e8b2f0624cdf58b80f7e0beaceeb51c6c9e
+    # kubelogin logs in with the OIDC token of the job, which it reads from a file.
+    # In /tmp, the file disappears with the job.
+    AAD_LOGIN_METHOD: workloadidentity
+    AZURE_FEDERATED_TOKEN_FILE: /tmp/oidc_token
+  before_script:
+    - wget -q -O /tmp/kubelogin.zip "https://github.com/Azure/kubelogin/releases/download/$KUBELOGIN_VERSION/kubelogin-linux-amd64.zip"
+    - echo "$KUBELOGIN_SHA256  /tmp/kubelogin.zip" | sha256sum -c
+    - unzip -q -j /tmp/kubelogin.zip bin/linux_amd64/kubelogin -d /usr/local/bin
+    - printf '%s' "$ARM_OIDC_TOKEN" > "$AZURE_FEDERATED_TOKEN_FILE"
+
+# What would change in the cluster, saved in tfplan.
+plan-cluster-config:
+  stage: cluster
+  extends: .cluster
+  needs: [apply-platform]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - terraform -chdir=cluster-config init -input=false
+    - terraform -chdir=cluster-config plan -input=false -out=tfplan
+  artifacts:
+    paths:
+      - cluster-config/tfplan
+    # Project members only, as for platform/
+    access: developer
+    expire_in: 1 day
+
+# Apply the saved plan, started by hand after reading the plan log.
+apply-cluster-config:
+  stage: cluster
+  extends: .cluster
+  needs: [plan-cluster-config]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+  script:
+    - terraform -chdir=cluster-config init -input=false
+    - terraform -chdir=cluster-config apply -input=false tfplan
