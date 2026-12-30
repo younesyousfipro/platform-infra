@@ -5,6 +5,8 @@
 #   azurerm_network_security_rule          https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/network_security_rule
 #   azurerm_application_gateway            https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/application_gateway
 #   Components of a gateway                https://learn.microsoft.com/azure/application-gateway/application-gateway-components
+#   Routing by path                        https://learn.microsoft.com/azure/application-gateway/url-route-overview
+#   Health probes                          https://learn.microsoft.com/azure/application-gateway/application-gateway-probe-overview
 #   Traffic the gateway subnet must allow  https://learn.microsoft.com/azure/application-gateway/configuration-infrastructure#network-security-groups
 
 # -----------------------------------------------------------------------------
@@ -47,7 +49,7 @@ resource "azurerm_network_security_rule" "appgw_allow_http" {
   source_address_prefix       = "Internet"
   source_port_range           = "*"
   destination_address_prefix  = local.subnets["appgw"].prefix
-  destination_port_range      = "80"
+  destination_port_ranges     = ["80", "8080"] # staging, dev
 }
 
 # Lets Azure manage the gateway: without this rule, Azure refuses to create it. These ports are
@@ -96,9 +98,13 @@ resource "azurerm_network_security_rule" "appgw_deny_all_inbound" {
   destination_port_range      = "*"
 }
 
-# The gateway. A request goes through its parts in this order:
-#   public address + port -> listener -> routing rule -> backend pool, with its HTTP settings
-# The pool is empty until an application is deployed: the gateway then answers 502.
+# The gateway. A request goes through its parts in this order, the same as the blocks of each
+# environment below:
+#   public address + port -> listener -> routing rule -> path map -> backend pool
+# MicroCRM has one public port per environment, because the gateway has a single public name:
+#   port 80   -> staging
+#   port 8080 -> dev
+# On each port, /api goes to the back and everything else goes to the front.
 resource "azurerm_application_gateway" "appgw" {
   name                = "orion-np-appgw"
   resource_group_name = data.azurerm_resource_group.platform["ingress"].name
@@ -123,46 +129,163 @@ resource "azurerm_application_gateway" "appgw" {
     subnet_id = azurerm_subnet.platform["appgw"].id
   }
 
-  # Where the requests arrive: the public address, on port 80.
+  # Where the requests arrive: the public address.
   frontend_ip_configuration {
     name                 = "public"
     public_ip_address_id = azurerm_public_ip.appgw.id
   }
 
-  frontend_port {
-    name = "http"
-    port = 80
-  }
+  # ---------------------------------------------------------------------------
+  # MicroCRM: shared by staging and dev
+  # ---------------------------------------------------------------------------
+  # The gateway receives the request of the visitor, then sends a request of its own to AKS.
+  # That makes two connections, each with its own port:
+  #   visitor -> gateway   frontend_port, in each environment below: where visitors enter
+  #   gateway -> AKS       backend_http_settings, here: how the gateway calls the front or the back
+  #
+  # A backend pool only says who to call (an address), these settings say how. The path map of
+  # each environment puts the two together.
 
-  # Listener: waits for requests on this address and this port.
-  http_listener {
-    name                           = "http"
-    frontend_ip_configuration_name = "public"
-    frontend_port_name             = "http"
-    protocol                       = "Http"
-  }
-
-  # Backend pool: the addresses to send the requests to. None yet.
-  backend_address_pool {
-    name = "empty"
-  }
-
-  # How to talk to the addresses of a pool.
+  # How the gateway calls the front.
   backend_http_settings {
-    name                  = "http"
-    port                  = 80 # port of the internal load balancer of the cluster
-    protocol              = "Http"
+    name                  = "microcrm-front"
+    port                  = 80         # port of the Service in AKS, not the one visitors use
+    protocol              = "Http"     # not encrypted between the gateway and AKS
     cookie_based_affinity = "Disabled" # any pod may answer any request
   }
 
-  # Routing rule: everything the listener receives goes to the pool.
+  # How the gateway calls the back: same as the front, with its own health probe.
+  backend_http_settings {
+    name                  = "microcrm-back"
+    port                  = 80
+    protocol              = "Http"
+    cookie_based_affinity = "Disabled"
+    probe_name            = "microcrm-back"
+  }
+
+  # Health probe of the back: asks for /api every 30 seconds, and stops sending requests after 3
+  # failures. The front has none here: the probe that Azure adds by default asks for /, which the
+  # front answers but the back does not.
+  probe {
+    name                = "microcrm-back"
+    protocol            = "Http"
+    host                = "127.0.0.1" # name put in the request, as in the default probe of Azure
+    path                = "/api"
+    interval            = 30
+    timeout             = 30
+    unhealthy_threshold = 3
+  }
+
+  # ---------------------------------------------------------------------------
+  # MicroCRM staging: port 80
+  # ---------------------------------------------------------------------------
+
+  # Port where visitors enter.
+  frontend_port {
+    name = "microcrm-staging"
+    port = 80
+  }
+
+  # Listener: waits for requests on the public address and this port.
+  http_listener {
+    name                           = "microcrm-staging"
+    frontend_ip_configuration_name = "public"
+    frontend_port_name             = "microcrm-staging"
+    protocol                       = "Http"
+  }
+
+  # Routing rule: sends what the listener receives to the path map below.
   request_routing_rule {
-    name                       = "http"
-    priority                   = 100
-    rule_type                  = "Basic" # no choice by path; unrelated to the Basic SKU
-    http_listener_name         = "http"
-    backend_address_pool_name  = "empty"
-    backend_http_settings_name = "http"
+    name               = "microcrm-staging"
+    priority           = 100
+    rule_type          = "PathBasedRouting"
+    http_listener_name = "microcrm-staging"
+    url_path_map_name  = "microcrm-staging"
+  }
+
+  # Path map: chooses the pool from the path of the request.
+  url_path_map {
+    name = "microcrm-staging"
+
+    # Everything that no path_rule matches goes to the front
+    default_backend_address_pool_name  = "microcrm-staging-front" # who to call
+    default_backend_http_settings_name = "microcrm-front"         # how to call it
+
+    path_rule {
+      name                       = "api"
+      paths                      = ["/api", "/api/*"]
+      backend_address_pool_name  = "microcrm-staging-back" # who to call
+      backend_http_settings_name = "microcrm-back"         # how to call it
+    }
+  }
+
+  # Backend pools: the private addresses of the front and the back. They are chosen in the
+  # microcrm repository (helm/microcrm/values-staging.yaml): changing one there means changing
+  # it here too.
+  backend_address_pool {
+    name         = "microcrm-staging-front"
+    ip_addresses = ["10.10.0.210"]
+  }
+
+  backend_address_pool {
+    name         = "microcrm-staging-back"
+    ip_addresses = ["10.10.0.211"]
+  }
+
+  # ---------------------------------------------------------------------------
+  # MicroCRM dev: port 8080
+  # ---------------------------------------------------------------------------
+
+  # Port where visitors enter.
+  frontend_port {
+    name = "microcrm-dev"
+    port = 8080
+  }
+
+  # Listener: waits for requests on the public address and this port.
+  http_listener {
+    name                           = "microcrm-dev"
+    frontend_ip_configuration_name = "public"
+    frontend_port_name             = "microcrm-dev"
+    protocol                       = "Http"
+  }
+
+  # Routing rule: sends what the listener receives to the path map below.
+  request_routing_rule {
+    name               = "microcrm-dev"
+    priority           = 110
+    rule_type          = "PathBasedRouting"
+    http_listener_name = "microcrm-dev"
+    url_path_map_name  = "microcrm-dev"
+  }
+
+  # Path map: chooses the pool from the path of the request.
+  url_path_map {
+    name = "microcrm-dev"
+
+    # Everything that no path_rule matches goes to the front
+    default_backend_address_pool_name  = "microcrm-dev-front" # who to call
+    default_backend_http_settings_name = "microcrm-front"     # how to call it
+
+    path_rule {
+      name                       = "api"
+      paths                      = ["/api", "/api/*"]
+      backend_address_pool_name  = "microcrm-dev-back" # who to call
+      backend_http_settings_name = "microcrm-back"     # how to call it
+    }
+  }
+
+  # Backend pools: the private addresses of the front and the back. They are chosen in the
+  # microcrm repository (helm/microcrm/values-dev.yaml): changing one there means changing
+  # it here too.
+  backend_address_pool {
+    name         = "microcrm-dev-front"
+    ip_addresses = ["10.10.0.200"]
+  }
+
+  backend_address_pool {
+    name         = "microcrm-dev-back"
+    ip_addresses = ["10.10.0.201"]
   }
 
   # The NSG and its rules come first: Azure checks them when it creates the gateway.
