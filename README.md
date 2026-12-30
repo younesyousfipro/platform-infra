@@ -69,6 +69,21 @@ doit être ouverte sur le pare-feu du storage des states.
 identité et ses droits) : appliqués à la main, une fois ; le pipeline vérifie quand même leur code.
 
 
+## Gateway : adresses et routes (`platform/appgw.tf`)
+
+Une seule adresse publique, `orion-np.francecentral.cloudapp.azure.com`. Le port donne l'environnement, puis le chemin
+donne l'application : `/api` va au back, le reste au front.
+
+| Environnement | Port | Front | Back |
+|---|---|---|---|
+| `staging` | 80 | `10.10.0.210` | `10.10.0.211` |
+| `dev` | 8080 | `10.10.0.200` | `10.10.0.201` |
+
+- Ces adresses privées sont choisies dans `microcrm` (`helm/microcrm/values-<environnement>.yaml`) : à changer des deux côtés.
+- **Demander une route** : merge request sur ce fichier, relue et appliquée par l'équipe plateforme.
+- **Réponse 502** : la gateway fonctionne, mais ne joint pas l'application. Regarder *Backend health* dans le portail.
+
+
 ## Modules partagés (`modules/`)
 
 Les autres dépôts appellent un module par un **tag Git** : ils gardent leur version tant qu'ils ne
@@ -89,13 +104,17 @@ nouveau tag.
 Chaque application reçoit un namespace par environnement, avec les droits dessus. Son pipeline et son
 équipe y déploient, et ne peuvent rien faire dans le reste du cluster.
 
-| Namespace | Qui y déploie (rôle *AKS RBAC Writer*) |
-|---|---|
-| `microcrm-dev`, `microcrm-staging` | `microcrm-np-deploy-id` (pipeline `microcrm`), `microcrm-np-devops-grp` (dépannage ponctuel) |
+| Namespace | CPU réservable | Mémoire réservable | Qui y déploie (rôle *AKS RBAC Writer*) |
+|---|---|---|---|
+| `microcrm-dev` | 1 | 2 Gi | `microcrm-np-deploy-id` (pipeline `microcrm`), `microcrm-np-devops-grp` (dépannage ponctuel) |
+| `microcrm-staging` | 1,5 | 3 Gi | les mêmes |
 
-- **Ajouter un namespace** : une ligne dans `cluster-config/namespaces.tf`, merge request.
+- **Ajouter un namespace** : une ligne dans `cluster-config/namespaces.tf`, avec son quota, puis une ligne par droit dans
+  `cluster-config/rights.tf`, merge request.
 - **En retirer un supprime tout ce qui tourne dedans.**
-- Chaque namespace refuse les pods privilégiés (*Pod Security* `baseline`).
+- **Quota** : la somme des `requests` des pods. Il empêche `dev` de prendre la place de `staging` sur le nœud qu'ils partagent.
+  Un pod sans `requests` est refusé, même lancé à la main (`kubectl run`).
+- Chaque namespace n'accepte que des pods sans root ni droit particulier (*Pod Security* `restricted`).
 - Si `foundation/` est recréé, remplacer les deux identifiants de `cluster-config/rights.tf` et celui de
   `platform/network.tf` (commandes dans les fichiers).
 
