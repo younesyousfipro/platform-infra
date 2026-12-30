@@ -76,9 +76,11 @@ donne l'application : `/api` va au back, le reste au front.
 
 | Environnement | Port | Front | Back |
 |---|---|---|---|
-| `staging` | 80 | `10.10.0.210` | `10.10.0.211` |
-| `dev` | 8080 | `10.10.0.200` | `10.10.0.201` |
+| `staging` | 443 | `10.10.0.210` | `10.10.0.211` |
+| `dev` | 8443 | `10.10.0.200` | `10.10.0.201` |
 
+- **HTTPS partout** : le port 80 renvoie vers le 443. Il doit rester ouvert, Let's Encrypt l'appelle pour renouveler le certificat.
+- **Certificat** : lu dans le coffre de MicroCRM (`microcrm-tls`). Après un renouvellement, la gateway prend le nouveau seule, en 4 heures au plus.
 - Ces adresses privées sont choisies dans `microcrm` (`helm/microcrm/values-<environnement>.yaml`) : à changer des deux côtés.
 - **Demander une route** : merge request sur ce fichier, relue et appliquée par l'équipe plateforme.
 - **Réponse 502** : la gateway fonctionne, mais ne joint pas l'application. Regarder *Backend health* dans le portail.
