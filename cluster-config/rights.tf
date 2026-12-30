@@ -1,7 +1,6 @@
 # Docs:
 #   azurerm_role_assignment       https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/role_assignment
 #   AKS roles on a namespace      https://learn.microsoft.com/azure/aks/manage-azure-rbac
-#   setproduct                    https://developer.hashicorp.com/terraform/language/functions/setproduct
 
 # -----------------------------------------------------------------------------
 # Rights: who may deploy in which namespace.
@@ -23,14 +22,12 @@ locals {
     "microcrm-np-devops-grp" = { id = "02fe2200-77b7-4ea0-b82d-a88c672e4352", type = "Group" }
   }
 
-  # A right links one deployer to one namespace. setproduct writes every pair for us:
-  #   microcrm-dev      <- pipeline
-  #   microcrm-dev      <- team
-  #   microcrm-staging  <- pipeline
-  #   microcrm-staging  <- team
+  # Who may deploy where: one line per right.
   namespace_rights = {
-    for pair in setproduct(local.namespaces, keys(local.microcrm_deployers)) :
-    "${pair[0]}/${pair[1]}" => { namespace = pair[0], deployer = local.microcrm_deployers[pair[1]] }
+    "microcrm-dev/microcrm-np-deploy-id"      = { namespace = "microcrm-dev", deployer = local.microcrm_deployers["microcrm-np-deploy-id"] }
+    "microcrm-dev/microcrm-np-devops-grp"     = { namespace = "microcrm-dev", deployer = local.microcrm_deployers["microcrm-np-devops-grp"] }
+    "microcrm-staging/microcrm-np-deploy-id"  = { namespace = "microcrm-staging", deployer = local.microcrm_deployers["microcrm-np-deploy-id"] }
+    "microcrm-staging/microcrm-np-devops-grp" = { namespace = "microcrm-staging", deployer = local.microcrm_deployers["microcrm-np-devops-grp"] }
   }
 }
 
