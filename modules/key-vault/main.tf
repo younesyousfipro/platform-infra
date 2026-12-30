@@ -12,7 +12,8 @@
 # Used by ELK (platform/) and MicroCRM (repository microcrm-infra).
 #
 # The standard it enforces, whoever calls it:
-# - closed to the Internet: the private endpoint is the only way in;
+# - closed to the Internet: the private endpoint is the only way in, except for the services
+#   trusted by Microsoft when the caller asks for it (allow_trusted_services);
 # - access by Azure roles only;
 # - a deleted vault or secret can be restored for 7 days, and nobody can shorten that.
 # No role and no NSG rule here: the owner of the vault decides who reads it and from where.
@@ -33,11 +34,11 @@ resource "azurerm_key_vault" "this" {
   rbac_authorization_enabled = true
 
   # Closing public access still lets in the services Microsoft trusts: bypass = None closes
-  # that door too.
+  # that door too. AzureServices opens it, for a caller that needs one of these services.
   public_network_access_enabled = false
   network_acls {
     default_action = "Deny"
-    bypass         = "None"
+    bypass         = var.allow_trusted_services ? "AzureServices" : "None"
   }
 
   # Both are final for this vault: the retention cannot change after creation, and purge

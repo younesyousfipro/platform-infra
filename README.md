@@ -93,7 +93,7 @@ changent pas le tag, même si le module évolue ici. `platform/` et `foundation/
 chemin (`../modules/…`), donc toujours dans sa dernière version.
 
 ```hcl
-source = "git::https://gitlab.com/younesyousfipro-group/orion/platform-infra.git//modules/key-vault?ref=modules-v1.0.0"
+source = "git::https://gitlab.com/younesyousfipro-group/orion/platform-infra.git//modules/key-vault?ref=modules-v1.1.0"
 ```
 
 **Publier une version**, une fois le module fusionné dans `main` : `git tag -a modules-vX.Y.Z -m "…"`,
