@@ -5,6 +5,7 @@
 #   azurerm_network_security_rule          https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/network_security_rule
 #   azurerm_application_gateway            https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/application_gateway
 #   Components of a gateway                https://learn.microsoft.com/azure/application-gateway/application-gateway-components
+#   Redirect HTTP to HTTPS                 https://learn.microsoft.com/azure/application-gateway/redirect-overview
 #   Routing by path                        https://learn.microsoft.com/azure/application-gateway/url-route-overview
 #   Health probes                          https://learn.microsoft.com/azure/application-gateway/application-gateway-probe-overview
 #   Traffic the gateway subnet must allow  https://learn.microsoft.com/azure/application-gateway/configuration-infrastructure#network-security-groups
@@ -37,7 +38,7 @@ resource "azurerm_user_assigned_identity" "appgw" {
   location            = data.azurerm_resource_group.platform["ingress"].location
 }
 
-# Lets visitors in from the Internet, in HTTP. Each new port of the gateway must be added here.
+# Lets visitors in from the Internet. Each new port of the gateway must be added here.
 resource "azurerm_network_security_rule" "appgw_allow_http" {
   name                        = "allow-http-from-internet"
   resource_group_name         = azurerm_network_security_group.platform["appgw"].resource_group_name
@@ -49,7 +50,7 @@ resource "azurerm_network_security_rule" "appgw_allow_http" {
   source_address_prefix       = "Internet"
   source_port_range           = "*"
   destination_address_prefix  = local.subnets["appgw"].prefix
-  destination_port_ranges     = ["80", "8080"] # staging, dev
+  destination_port_ranges     = ["80", "443", "8443"] # redirect to HTTPS, staging, dev
 }
 
 # Lets Azure manage the gateway: without this rule, Azure refuses to create it. These ports are
@@ -102,9 +103,10 @@ resource "azurerm_network_security_rule" "appgw_deny_all_inbound" {
 # environment below:
 #   public address + port -> listener -> routing rule -> path map -> backend pool
 # MicroCRM has one public port per environment, because the gateway has a single public name:
-#   port 80   -> staging
-#   port 8080 -> dev
-# On each port, /api goes to the back and everything else goes to the front.
+#   port 443  -> staging
+#   port 8443 -> dev
+#   port 80   -> redirected to 443
+# On 443 and 8443, /api goes to the back and everything else goes to the front.
 resource "azurerm_application_gateway" "appgw" {
   name                = "orion-np-appgw"
   resource_group_name = data.azurerm_resource_group.platform["ingress"].name
@@ -138,6 +140,17 @@ resource "azurerm_application_gateway" "appgw" {
   # ---------------------------------------------------------------------------
   # MicroCRM: shared by staging and dev
   # ---------------------------------------------------------------------------
+
+  # HTTPS certificate, shown to visitors on both ports: it covers the public name, whatever
+  # the port. The gateway reads it in the MicroCRM key vault with its own identity (identity
+  # block above).
+  # The address has no version at the end on purpose: the gateway checks the vault every
+  # 4 hours and takes the new certificate by itself after a renewal.
+  ssl_certificate {
+    name                = "microcrm-tls"
+    key_vault_secret_id = "https://microcrm-np-kv-7njx.vault.azure.net/secrets/microcrm-tls"
+  }
+
   # The gateway receives the request of the visitor, then sends a request of its own to AKS.
   # That makes two connections, each with its own port:
   #   visitor -> gateway   frontend_port, in each environment below: where visitors enter
@@ -177,13 +190,13 @@ resource "azurerm_application_gateway" "appgw" {
   }
 
   # ---------------------------------------------------------------------------
-  # MicroCRM staging: port 80
+  # MicroCRM staging: port 443
   # ---------------------------------------------------------------------------
 
   # Port where visitors enter.
   frontend_port {
     name = "microcrm-staging"
-    port = 80
+    port = 443
   }
 
   # Listener: waits for requests on the public address and this port.
@@ -191,7 +204,8 @@ resource "azurerm_application_gateway" "appgw" {
     name                           = "microcrm-staging"
     frontend_ip_configuration_name = "public"
     frontend_port_name             = "microcrm-staging"
-    protocol                       = "Http"
+    protocol                       = "Https"
+    ssl_certificate_name           = "microcrm-tls"
   }
 
   # Routing rule: sends what the listener receives to the path map below.
@@ -233,13 +247,13 @@ resource "azurerm_application_gateway" "appgw" {
   }
 
   # ---------------------------------------------------------------------------
-  # MicroCRM dev: port 8080
+  # MicroCRM dev: port 8443
   # ---------------------------------------------------------------------------
 
   # Port where visitors enter.
   frontend_port {
     name = "microcrm-dev"
-    port = 8080
+    port = 8443
   }
 
   # Listener: waits for requests on the public address and this port.
@@ -247,7 +261,8 @@ resource "azurerm_application_gateway" "appgw" {
     name                           = "microcrm-dev"
     frontend_ip_configuration_name = "public"
     frontend_port_name             = "microcrm-dev"
-    protocol                       = "Http"
+    protocol                       = "Https"
+    ssl_certificate_name           = "microcrm-tls"
   }
 
   # Routing rule: sends what the listener receives to the path map below.
@@ -286,6 +301,44 @@ resource "azurerm_application_gateway" "appgw" {
   backend_address_pool {
     name         = "microcrm-dev-back"
     ip_addresses = ["10.10.0.201"]
+  }
+
+  # ---------------------------------------------------------------------------
+  # Port 80: sends every visitor to HTTPS (staging)
+  # ---------------------------------------------------------------------------
+  # Must stay open: Let's Encrypt always calls port 80 to renew the certificate. It follows
+  # the redirect and gets its answer from the front of staging.
+
+  # Port where visitors enter when they type the address without https.
+  frontend_port {
+    name = "http-to-https"
+    port = 80
+  }
+
+  # Listener: waits for requests on the public address and this port.
+  http_listener {
+    name                           = "http-to-https"
+    frontend_ip_configuration_name = "public"
+    frontend_port_name             = "http-to-https"
+    protocol                       = "Http"
+  }
+
+  # Routing rule: no path map and no pool here, the gateway answers by itself with a redirect.
+  request_routing_rule {
+    name                        = "http-to-https"
+    priority                    = 120
+    rule_type                   = "Basic"
+    http_listener_name          = "http-to-https"
+    redirect_configuration_name = "http-to-https"
+  }
+
+  # Redirect: tells the browser to ask again in HTTPS, for the same page.
+  redirect_configuration {
+    name                 = "http-to-https"
+    redirect_type        = "Permanent"
+    target_listener_name = "microcrm-staging"
+    include_path         = true
+    include_query_string = true
   }
 
   # The NSG and its rules come first: Azure checks them when it creates the gateway.
