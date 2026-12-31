@@ -21,5 +21,11 @@ terraform {
       source  = "hashicorp/tls"
       version = "~> 4.4"
     }
+
+    # Creates the passwords of Elasticsearch, Kibana and Logstash
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.9"
+    }
   }
 }
