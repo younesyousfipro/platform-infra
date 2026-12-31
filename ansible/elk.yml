@@ -3,6 +3,7 @@
 # - https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-kibana-with-debian-package
 # - https://www.elastic.co/docs/reference/elasticsearch/command-line-tools/reset-password
 # - https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-change-password
+# - https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/tutorial-customize-built-in-policies
 # - https://docs.ansible.com/ansible/latest/collections/ansible/builtin/deb822_repository_module.html
 # - https://docs.ansible.com/ansible/latest/collections/ansible/builtin/uri_module.html
 ---
@@ -130,6 +131,46 @@
         url_username: elastic
         url_password: "{{ elastic_password }}"
         force_basic_auth: true
+      no_log: true
+
+    # Elasticsearch stores the logs in indices. This rule starts a new index every day and deletes
+    # each one 30 days after it was closed: the disk does not fill up, and the addresses of the
+    # visitors, which are personal data, are not kept longer.
+    - name: Create the rule that deletes logs after 30 days
+      ansible.builtin.uri:
+        url: "{{ elasticsearch_url }}/_ilm/policy/logs-30-days"
+        method: PUT
+        url_username: elastic
+        url_password: "{{ elastic_password }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          policy:
+            phases:
+              hot:
+                actions:
+                  rollover:
+                    max_age: 1d
+              delete:
+                min_age: 30d
+                actions:
+                  delete: {}
+      no_log: true
+
+    # Elasticsearch creates every index of logs from a template. "logs@custom" is the part of this
+    # template left to us: the rule written here is given to every new index of logs.
+    - name: Apply this rule to all logs
+      ansible.builtin.uri:
+        url: "{{ elasticsearch_url }}/_component_template/logs@custom"
+        method: PUT
+        url_username: elastic
+        url_password: "{{ elastic_password }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          template:
+            settings:
+              index.lifecycle.name: logs-30-days
       no_log: true
 
     # -------------------------------------------------------------------------
