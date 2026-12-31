@@ -1,0 +1,21 @@
+# Docs:
+# - https://www.elastic.co/docs/reference/beats/filebeat/filebeat-input-filestream
+# - https://www.elastic.co/docs/reference/beats/filebeat/logstash-output
+
+# Configuration of Filebeat, given to its pod by filebeat.tf.
+
+# Reads only the logs of MicroCRM, written by Kubernetes on the disk of the node. One
+# folder per pod, for example /var/log/pods/microcrm-dev_back-5d8f-x7k2p_0a1b2c/back/0.log
+filebeat.inputs:
+  - type: filestream
+    id: microcrm
+    paths:
+      - /var/log/pods/microcrm-*/*/*.log
+    # Kubernetes adds the time in front of each line: this uses it as the time of the log, and
+    # keeps the rest
+    parsers:
+      - container: ~
+
+# Where it sends them: Logstash, on the ELK VM (same address as in ansible/inventory.ini)
+output.logstash:
+  hosts: ["10.13.0.4:5044"]

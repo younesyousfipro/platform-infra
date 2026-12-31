@@ -223,8 +223,60 @@ ssh-add -d ~/.ssh/orion-elk           # l'agent SSH peut l'avoir gardée en mém
 rm ~/.ssh/orion-elk
 ```
 
-Tant que la clé est sur le poste, `ansible-playbook elk.yml` (depuis `ansible/`) essaie un changement
-avant de le pousser.
+Tant que la clé est sur le poste, `elk.yml` peut être essayé avant d'être poussé. Il a besoin des trois
+mots de passe d'ELK, lus dans le même coffre :
+
+```sh
+cd ansible
+export HTTPS_PROXY=socks5h://localhost:1080
+export ELASTIC_PASSWORD=$(az keyvault secret show --vault-name orion-np-elk-kv-7njx --name elk-elastic-password --query value -o tsv)
+export KIBANA_SYSTEM_PASSWORD=$(az keyvault secret show --vault-name orion-np-elk-kv-7njx --name elk-kibana-system-password --query value -o tsv)
+export LOGSTASH_PASSWORD=$(az keyvault secret show --vault-name orion-np-elk-kv-7njx --name elk-logstash-password --query value -o tsv)
+unset HTTPS_PROXY
+
+ansible-playbook elk.yml   # deux fois : la seconde doit afficher changed=0
+```
+
+
+## Les logs de MicroCRM (ELK)
+
+```
+nœud AKS : /var/log/pods/microcrm-* ─► Filebeat ─► VM ELK : Logstash ─► Elasticsearch ◄─ Kibana
+```
+
+| Brique | Rôle | Où elle est décrite |
+|---|---|---|
+| Filebeat | lit les logs des pods et les envoie ; un par nœud, namespace `logging` | `cluster-config/filebeat.tf` |
+| Logstash | jette les contrôles de santé, donne les mêmes champs au front et au back | `ansible/files/logstash/20-filter.conf` |
+| Elasticsearch | range les logs, un flux par environnement (`logs-microcrm-dev`, `logs-microcrm-staging`), 30 jours | `ansible/files/elasticsearch.yml`, `ansible/elk.yml` |
+| Kibana | affiche | `ansible/templates/kibana.yml.j2` |
+
+**Ouvrir Kibana**, qui n'est pas publié sur Internet :
+
+```sh
+ssh -L 5601:10.13.0.4:5601 -N orion-runner   # à laisser ouvert
+```
+
+Puis `http://localhost:5601`, compte `elastic`, mot de passe `elk-elastic-password` du coffre.
+
+**Changer les mots de passe** : ajouter 1 à `elk_password_version` dans `platform/elk.tf`, merge request, `apply-platform`.
+Le job `configure-elk` les met ensuite en place.
+
+**Essayer le filtre de Logstash** sans Filebeat, avec les lignes de `ansible/tests/` (10 lignes, dont 4 contrôles de santé à
+jeter), après un `ansible-playbook elk.yml` :
+
+```sh
+scp -r ansible/tests orion-elk:/tmp/logstash-test
+ssh orion-elk '
+  sudo cp /etc/logstash/conf.d/20-filter.conf /etc/logstash/conf.d/30-output.conf /tmp/logstash-test/
+  sudo chown -R logstash /tmp/logstash-test
+  sudo -u logstash /usr/share/logstash/bin/logstash --path.settings /etc/logstash \
+    --path.data /tmp/logstash-test/data -f "/tmp/logstash-test/*.conf" < /tmp/logstash-test/logstash-lines.json
+  sudo rm -rf /tmp/logstash-test'
+```
+
+Résultat dans Kibana, *Dev Tools* : `GET logs-microcrm-test/_search` renvoie 6 lignes. Les effacer ensuite :
+`DELETE _data_stream/logs-microcrm-test`.
 
 
 ## Se connecter au cluster (`kubectl`)

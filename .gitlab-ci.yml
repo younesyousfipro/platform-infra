@@ -13,7 +13,7 @@
 #   ansible-lint                       https://docs.ansible.com/projects/lint/usage/
 #   Ansible configuration file         https://docs.ansible.com/ansible/latest/reference_appendices/config.html
 #   az login                           https://learn.microsoft.com/cli/azure/reference-index#az-login
-#   az keyvault secret download        https://learn.microsoft.com/cli/azure/keyvault/secret#az-keyvault-secret-download
+#   az keyvault secret                 https://learn.microsoft.com/cli/azure/keyvault/secret
 #   Official Python image              https://hub.docker.com/_/python
 #   kubelogin (OIDC login to AKS)      https://azure.github.io/kubelogin/concepts/login-modes/workloadidentity.html
 
@@ -182,8 +182,9 @@ apply-platform:
 
 # Puts the ELK VM in the state described by ansible/elk.yml, after each apply.
 # The VM must be started first, or the job fails: unreachable.
-# The SSH key comes from the key vault of ELK. It goes to /tmp, which disappears with the job:
-# the project folder stays on the runner from one job to the next.
+# The SSH key and the passwords come from the key vault of ELK. The key goes to /tmp, which
+# disappears with the job: the project folder stays on the runner from one job to the next.
+# The passwords go to variables, never printed: the job log is public.
 configure-elk:
   stage: configure
   extends: [.azure, .ansible]
@@ -198,6 +199,12 @@ configure-elk:
     - az keyvault secret download --vault-name orion-np-elk-kv-7njx --name elk-ssh-private-key
       --file /tmp/elk_key
     - chmod 600 /tmp/elk_key   # ssh refuses a key that others can read
+    - export ELASTIC_PASSWORD=$(az keyvault secret show --vault-name orion-np-elk-kv-7njx
+      --name elk-elastic-password --query value --output tsv)
+    - export KIBANA_SYSTEM_PASSWORD=$(az keyvault secret show --vault-name orion-np-elk-kv-7njx
+      --name elk-kibana-system-password --query value --output tsv)
+    - export LOGSTASH_PASSWORD=$(az keyvault secret show --vault-name orion-np-elk-kv-7njx
+      --name elk-logstash-password --query value --output tsv)
     - cd ansible
     - ansible-playbook --private-key /tmp/elk_key elk.yml
 

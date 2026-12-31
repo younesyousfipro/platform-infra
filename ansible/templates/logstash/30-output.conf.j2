@@ -1,0 +1,19 @@
+# Docs:
+#   elasticsearch   https://www.elastic.co/docs/reference/logstash/plugins/plugins-outputs-elasticsearch
+
+# Tells Logstash: deliver the sorted logs to Elasticsearch.
+# Template because of the password of logstash_writer, filled in by Ansible.
+
+# 3. Where it goes: Elasticsearch, in logs-microcrm-dev or logs-microcrm-staging. The end of the
+#    name comes from the filter; a line whose origin is unknown goes to logs-microcrm-default.
+
+output {
+  elasticsearch {
+    hosts => ["{{ elasticsearch_url }}"]
+    user => "logstash_writer"
+    password => "{{ logstash_password }}"
+    data_stream => true
+    data_stream_type => "logs"
+    data_stream_dataset => "microcrm"
+  }
+}

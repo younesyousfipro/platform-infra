@@ -1,7 +1,11 @@
 # Docs: https://docs.gitlab.com/runner/configuration/advanced-configuration/
 
-# Written by Ansible (ansible/runner.yml): edit the template, not this file
-# GitLab Runner reloads this file within 3 seconds, no restart needed
+# Tells GitLab Runner: register with GitLab, and take one job at a time.
+# Template because of the token of the runner, filled in by Ansible.
+
+# On the VM, never edit this file: Ansible (runner.yml) would erase the change.
+# Edit config.toml.j2 in the repository instead.
+# GitLab Runner reloads the file by itself within 3 seconds, no restart needed.
 
 # One job at a time on a 2 vCPU / 8 GB VM
 concurrent = 1
