@@ -138,6 +138,26 @@ resource "azurerm_key_vault_secret" "elk_password" {
   depends_on = [azurerm_network_security_rule.monitoring_pe_allow_https_from_runner]
 }
 
+# Key that Kibana uses to encrypt its alerts before storing them. Without a fixed key, Kibana
+# refuses to create any alert.
+ephemeral "random_password" "kibana_encryption_key" {
+  length  = 32
+  special = false
+}
+
+# Encryption key of Kibana, read by the pipeline to configure the VM with Ansible.
+# Apart from the passwords, because it must not change with them: Kibana could no longer read
+# the alerts encrypted with the old key.
+resource "azurerm_key_vault_secret" "kibana_encryption_key" {
+  name             = "elk-kibana-encryption-key"
+  key_vault_id     = module.elk_key_vault.id
+  value_wo         = ephemeral.random_password.kibana_encryption_key.result
+  value_wo_version = 1
+
+  # Without this rule, the runner may be refused by the NSG of the key vault
+  depends_on = [azurerm_network_security_rule.monitoring_pe_allow_https_from_runner]
+}
+
 # The ELK VM. Its public IP has one use: downloading software and updates from the Internet.
 # Nobody can connect to the VM through it.
 module "elk_vm" {
