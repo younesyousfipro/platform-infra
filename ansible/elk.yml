@@ -6,6 +6,7 @@
 # - https://www.elastic.co/docs/reference/elasticsearch/command-line-tools/reset-password
 # - https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-change-password
 # - https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/tutorial-customize-built-in-policies
+# - https://www.elastic.co/docs/api/doc/kibana/group/endpoint-dashboards
 # - https://docs.ansible.com/ansible/latest/collections/ansible/builtin/deb822_repository_module.html
 # - https://docs.ansible.com/ansible/latest/collections/ansible/builtin/uri_module.html
 ---
@@ -254,6 +255,25 @@
       until: kibana_status.status == 200
       retries: 36
       delay: 5
+      no_log: true
+
+    # The dashboards are written in this repository: a VM created again gets them back.
+    # Each run replaces them, so a change made by hand in Kibana is lost.
+    - name: Install the dashboards
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:5601/api/dashboards/microcrm-{{ item }}"
+        method: PUT
+        url_username: elastic
+        url_password: "{{ elastic_password }}"
+        force_basic_auth: true
+        headers:
+          kbn-xsrf: "true" # Kibana refuses any change without this header
+        body_format: json
+        body: "{{ lookup('ansible.builtin.file', 'kibana/dashboard-' + item + '.json') }}"
+        status_code: [200, 201] # replaced, created
+      loop:
+        - performance
+        - security
       no_log: true
 
     # -------------------------------------------------------------------------

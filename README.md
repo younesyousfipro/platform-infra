@@ -250,7 +250,7 @@ nœud AKS : /var/log/pods/microcrm-* ─► Filebeat ─► VM ELK : Logstash �
 | Filebeat | lit les logs des pods et les envoie ; un par nœud, namespace `logging` | `cluster-config/filebeat.tf` |
 | Logstash | jette les contrôles de santé de Kubernetes, range à part ceux de la gateway, donne les mêmes champs au front et au back | `ansible/files/logstash/20-filter.conf` |
 | Elasticsearch | range les logs, un flux par environnement (`logs-microcrm-dev`, `logs-microcrm-staging`), un autre pour les contrôles de santé de la gateway (`logs-microcrm.health-*`), 30 jours | `ansible/files/elasticsearch.yml`, `ansible/elk.yml` |
-| Kibana | affiche | `ansible/templates/kibana.yml.j2` |
+| Kibana | affiche les logs et deux dashboards | `ansible/templates/kibana.yml.j2`, `ansible/files/kibana/` |
 
 **Ouvrir Kibana**, qui n'est pas publié sur Internet :
 
@@ -259,6 +259,17 @@ ssh -L 5601:10.13.0.4:5601 -N orion-runner   # à laisser ouvert
 ```
 
 Puis `http://localhost:5601`, compte `elastic`, mot de passe `elk-elastic-password` du coffre.
+
+**Les dashboards** (menu *Dashboards*) :
+
+| Dashboard | Ce qu'il montre | Fichier |
+|---|---|---|
+| *MicroCRM - Performance* | `staging` : disponibilité du back, temps de réponse, erreurs | `ansible/files/kibana/dashboard-performance.json` |
+| *MicroCRM - Security* | `dev` et `staging` : visiteurs, robots, pages inconnues demandées | `ansible/files/kibana/dashboard-security.json` |
+
+Le job `configure-elk` les remplace à chaque passage : une retouche faite dans Kibana est perdue si elle n'est pas reportée dans
+le fichier. Un diagramme en bâtons n'affiche une tranche de temps qu'une fois finie (5 minutes sur une période de 3 heures) :
+pour suivre un test en direct, choisir *Last 15 minutes*.
 
 **Changer les mots de passe** : ajouter 1 à `elk_password_version` dans `platform/elk.tf`, merge request, `apply-platform`.
 Le job `configure-elk` les met ensuite en place.
