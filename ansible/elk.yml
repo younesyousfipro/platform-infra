@@ -1,13 +1,39 @@
 # Docs:
 # - https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-elasticsearch-with-debian-package
+# - https://www.elastic.co/docs/reference/elasticsearch/command-line-tools/reset-password
+# - https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-change-password
 # - https://docs.ansible.com/ansible/latest/collections/ansible/builtin/deb822_repository_module.html
+# - https://docs.ansible.com/ansible/latest/collections/ansible/builtin/uri_module.html
 ---
 # ELK VM: stores and displays the logs of the platform
-# Run by the pipeline (job configure-elk) after each apply of platform/
+# Run by the pipeline (job configure-elk) after each apply of platform/.
+# The password comes from the key vault of ELK, through an environment variable:
+#   ELASTIC_PASSWORD=... ansible-playbook elk.yml
 - name: Configure the ELK VM
   hosts: elk
   become: true
+
+  vars:
+    # Same version for Elasticsearch, Logstash and Kibana. To update: change it here.
+    elk_version: "9.5.9"
+    elasticsearch_url: http://127.0.0.1:9200
+    # Administrator of Elasticsearch
+    elastic_password: "{{ lookup('ansible.builtin.env', 'ELASTIC_PASSWORD') }}"
+
+  handlers:
+    - name: Restart Elasticsearch
+      ansible.builtin.systemd_service:
+        name: elasticsearch
+        state: restarted
+        daemon_reload: true
+
   tasks:
+    - name: Stop early if a password is missing
+      ansible.builtin.assert:
+        that: elastic_password | length > 0
+        fail_msg: ELASTIC_PASSWORD is empty, see the comment at the top of elk.yml
+        quiet: true
+
     # Elastic's own repository: Ubuntu does not ship Elasticsearch or Kibana
     - name: Add the Elastic apt repository
       ansible.builtin.deb822_repository:
@@ -17,3 +43,80 @@
         suites: stable
         components: main
         signed_by: https://artifacts.elastic.co/GPG-KEY-elasticsearch
+
+    # -------------------------------------------------------------------------
+    # Elasticsearch: stores the logs and searches them
+    # -------------------------------------------------------------------------
+
+    - name: Install Elasticsearch
+      ansible.builtin.apt:
+        name: "elasticsearch={{ elk_version }}"
+        update_cache: true
+
+    - name: Write the configuration of Elasticsearch
+      ansible.builtin.copy:
+        src: elasticsearch.yml
+        dest: /etc/elasticsearch/elasticsearch.yml
+        owner: root
+        group: elasticsearch
+        mode: "0660"
+      notify: Restart Elasticsearch
+
+    # Restarts Elasticsearch here if its configuration changed, not at the end of the playbook:
+    # the next tasks need it
+    - name: Apply the new configuration now
+      ansible.builtin.meta: flush_handlers
+
+    - name: Start Elasticsearch now and at every boot
+      ansible.builtin.systemd_service:
+        name: elasticsearch
+        state: started
+        enabled: true
+
+    # 200: Elasticsearch already has the password of the key vault
+    # 401: it has another one, chosen at random by the package or replaced since in the key vault
+    # Any other answer: still starting, try again
+    - name: Try the elastic password of the key vault
+      ansible.builtin.uri:
+        url: "{{ elasticsearch_url }}/_security/_authenticate"
+        url_username: elastic
+        url_password: "{{ elastic_password }}"
+        force_basic_auth: true
+        status_code: [200, 401]
+      register: elastic_login
+      until: elastic_login.status in [200, 401]
+      retries: 12
+      delay: 5
+      no_log: true # the logs of the pipeline are public
+
+    # The tool of Elastic can only be run on the VM, by root. It gives a temporary password,
+    # which the next task replaces with the one of the key vault.
+    - name: Get a temporary elastic password
+      ansible.builtin.command:
+        cmd: /usr/share/elasticsearch/bin/elasticsearch-reset-password --username elastic --batch --silent
+      register: temporary_password
+      when: elastic_login.status == 401
+      changed_when: true
+      no_log: true
+
+    - name: Set the elastic password of the key vault
+      ansible.builtin.uri:
+        url: "{{ elasticsearch_url }}/_security/user/elastic/_password"
+        method: POST
+        url_username: elastic
+        url_password: "{{ temporary_password.stdout | trim }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          password: "{{ elastic_password }}"
+      when: elastic_login.status == 401
+      changed_when: true
+      no_log: true
+
+    - name: Check that Elasticsearch answers with this password
+      ansible.builtin.uri:
+        url: "{{ elasticsearch_url }}/_cluster/health"
+        url_username: elastic
+        url_password: "{{ elastic_password }}"
+        force_basic_auth: true
+      no_log: true

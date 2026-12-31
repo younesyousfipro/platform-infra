@@ -1,0 +1,27 @@
+# Docs:
+# - https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/networking-settings
+# - https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/security-settings
+
+# Configuration of Elasticsearch, copied by Ansible to /etc/elasticsearch/elasticsearch.yml.
+# Change it here, never on the VM: the next run of the playbook would erase the change.
+
+cluster.name: orion-np-elk
+
+# Folders created by the package
+path.data: /var/lib/elasticsearch
+path.logs: /var/log/elasticsearch
+
+# Answers only to programs of this VM: Kibana and Logstash
+network.host: 127.0.0.1
+http.port: 9200
+
+# One server, which does not look for others
+discovery.type: single-node
+
+# Every request needs an account and its password
+xpack.security.enabled: true
+
+# No encryption: the traffic never leaves the VM. Written as "false" because the package prepares
+# certificates, and Elasticsearch refuses to start if nothing says whether to use them.
+xpack.security.http.ssl.enabled: false
+xpack.security.transport.ssl.enabled: false
