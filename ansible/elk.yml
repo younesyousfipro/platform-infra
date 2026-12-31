@@ -274,7 +274,7 @@
         body:
           cluster: [monitor]
           indices:
-            - names: ["logs-microcrm-*"]
+            - names: ["logs-microcrm-*", "logs-microcrm.health-*"]
               privileges: [auto_configure, create_doc]
       no_log: true
 

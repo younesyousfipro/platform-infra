@@ -248,8 +248,8 @@ nœud AKS : /var/log/pods/microcrm-* ─► Filebeat ─► VM ELK : Logstash �
 | Brique | Rôle | Où elle est décrite |
 |---|---|---|
 | Filebeat | lit les logs des pods et les envoie ; un par nœud, namespace `logging` | `cluster-config/filebeat.tf` |
-| Logstash | jette les contrôles de santé, donne les mêmes champs au front et au back | `ansible/files/logstash/20-filter.conf` |
-| Elasticsearch | range les logs, un flux par environnement (`logs-microcrm-dev`, `logs-microcrm-staging`), 30 jours | `ansible/files/elasticsearch.yml`, `ansible/elk.yml` |
+| Logstash | jette les contrôles de santé de Kubernetes, range à part ceux de la gateway, donne les mêmes champs au front et au back | `ansible/files/logstash/20-filter.conf` |
+| Elasticsearch | range les logs, un flux par environnement (`logs-microcrm-dev`, `logs-microcrm-staging`), un autre pour les contrôles de santé de la gateway (`logs-microcrm.health-*`), 30 jours | `ansible/files/elasticsearch.yml`, `ansible/elk.yml` |
 | Kibana | affiche | `ansible/templates/kibana.yml.j2` |
 
 **Ouvrir Kibana**, qui n'est pas publié sur Internet :
@@ -263,8 +263,8 @@ Puis `http://localhost:5601`, compte `elastic`, mot de passe `elk-elastic-passwo
 **Changer les mots de passe** : ajouter 1 à `elk_password_version` dans `platform/elk.tf`, merge request, `apply-platform`.
 Le job `configure-elk` les met ensuite en place.
 
-**Essayer le filtre de Logstash** sans Filebeat, avec les lignes de `ansible/tests/` (10 lignes, dont 4 contrôles de santé à
-jeter), après un `ansible-playbook elk.yml` :
+**Essayer le filtre de Logstash** sans Filebeat, avec les lignes de `ansible/tests/` (10 lignes, dont 2 contrôles de santé
+de Kubernetes à jeter et 2 de la gateway à ranger à part), après un `ansible-playbook elk.yml` :
 
 ```sh
 scp -r ansible/tests orion-elk:/tmp/logstash-test
@@ -276,8 +276,8 @@ ssh orion-elk '
   sudo rm -rf /tmp/logstash-test'
 ```
 
-Résultat dans Kibana, *Dev Tools* : `GET logs-microcrm-test/_search` renvoie 6 lignes. Les effacer ensuite :
-`DELETE _data_stream/logs-microcrm-test`.
+Résultat dans Kibana, *Dev Tools* : `GET logs-microcrm-test/_search` renvoie 6 lignes, `GET logs-microcrm.health-test/_search`
+en renvoie 2. Les effacer ensuite : `DELETE _data_stream/logs-microcrm-test`, puis `DELETE _data_stream/logs-microcrm.health-test`.
 
 
 ## Se connecter au cluster (`kubectl`)
