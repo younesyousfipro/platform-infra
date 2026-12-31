@@ -1,6 +1,8 @@
 # Docs:
 # - https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-elasticsearch-with-debian-package
 # - https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-kibana-with-debian-package
+# - https://www.elastic.co/docs/reference/logstash/installing-logstash
+# - https://www.elastic.co/docs/reference/logstash/secure-connection
 # - https://www.elastic.co/docs/reference/elasticsearch/command-line-tools/reset-password
 # - https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-change-password
 # - https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/tutorial-customize-built-in-policies
@@ -10,7 +12,7 @@
 # ELK VM: stores and displays the logs of the platform
 # Run by the pipeline (job configure-elk) after each apply of platform/.
 # The passwords come from the key vault of ELK, through environment variables:
-#   ELASTIC_PASSWORD=... KIBANA_SYSTEM_PASSWORD=... ansible-playbook elk.yml
+#   ELASTIC_PASSWORD=... KIBANA_SYSTEM_PASSWORD=... LOGSTASH_PASSWORD=... ansible-playbook elk.yml
 - name: Configure the ELK VM
   hosts: elk
   become: true
@@ -23,6 +25,8 @@
     elastic_password: "{{ lookup('ansible.builtin.env', 'ELASTIC_PASSWORD') }}"
     # Account used by Kibana to talk to Elasticsearch
     kibana_system_password: "{{ lookup('ansible.builtin.env', 'KIBANA_SYSTEM_PASSWORD') }}"
+    # Account used by Logstash to write the logs in Elasticsearch
+    logstash_password: "{{ lookup('ansible.builtin.env', 'LOGSTASH_PASSWORD') }}"
 
   handlers:
     - name: Restart Elasticsearch
@@ -37,12 +41,19 @@
         state: restarted
         daemon_reload: true
 
+    - name: Restart Logstash
+      ansible.builtin.systemd_service:
+        name: logstash
+        state: restarted
+        daemon_reload: true
+
   tasks:
     - name: Stop early if a password is missing
       ansible.builtin.assert:
         that:
           - elastic_password | length > 0
           - kibana_system_password | length > 0
+          - logstash_password | length > 0
         fail_msg: A password is empty, see the comment at the top of elk.yml
         quiet: true
 
@@ -240,3 +251,88 @@
       retries: 36
       delay: 5
       no_log: true
+
+    # -------------------------------------------------------------------------
+    # Logstash: receives the logs, sorts them, gives them to Elasticsearch
+    # -------------------------------------------------------------------------
+
+    # "monitor": read the version of Elasticsearch, which Logstash asks when it starts
+    # "auto_configure" and "create_doc": create the index of the day and add logs to it, nothing
+    # else. This account can neither read the logs nor delete them.
+    - name: Create the role that may only write logs
+      ansible.builtin.uri:
+        url: "{{ elasticsearch_url }}/_security/role/logstash_writer"
+        method: PUT
+        url_username: elastic
+        url_password: "{{ elastic_password }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          cluster: [monitor]
+          indices:
+            - names: ["logs-microcrm-*"]
+              privileges: [auto_configure, create_doc]
+      no_log: true
+
+    # Creates the account, or gives it the password of the key vault again
+    - name: Create the account of Logstash
+      ansible.builtin.uri:
+        url: "{{ elasticsearch_url }}/_security/user/logstash_writer"
+        method: PUT
+        url_username: elastic
+        url_password: "{{ elastic_password }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          password: "{{ logstash_password }}"
+          roles: [logstash_writer]
+      no_log: true
+
+    # Elastic numbers this package differently: 1:9.5.9-1
+    - name: Install Logstash
+      ansible.builtin.apt:
+        name: "logstash=1:{{ elk_version }}-1"
+
+    # Logstash reads every file of this folder, in the order of their names
+    - name: Write what comes into Logstash
+      ansible.builtin.copy:
+        src: logstash/10-input.conf
+        dest: /etc/logstash/conf.d/10-input.conf
+        owner: root
+        group: logstash
+        mode: "0640"
+      notify: Restart Logstash
+
+    - name: Write how Logstash sorts the logs
+      ansible.builtin.copy:
+        src: logstash/20-filter.conf
+        dest: /etc/logstash/conf.d/20-filter.conf
+        owner: root
+        group: logstash
+        mode: "0640"
+      notify: Restart Logstash
+
+    # The file holds a password: readable by root and Logstash only
+    - name: Write where Logstash sends the logs
+      ansible.builtin.template:
+        src: logstash/30-output.conf.j2
+        dest: /etc/logstash/conf.d/30-output.conf
+        owner: root
+        group: logstash
+        mode: "0640"
+      notify: Restart Logstash
+      no_log: true
+
+    - name: Apply the new configuration of Logstash now
+      ansible.builtin.meta: flush_handlers
+
+    - name: Start Logstash now and at every boot
+      ansible.builtin.systemd_service:
+        name: logstash
+        state: started
+        enabled: true
+
+    - name: Check that Logstash waits for logs
+      ansible.builtin.wait_for:
+        port: 5044
+        timeout: 120

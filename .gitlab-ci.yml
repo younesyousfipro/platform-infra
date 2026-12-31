@@ -203,6 +203,8 @@ configure-elk:
       --name elk-elastic-password --query value --output tsv)
     - export KIBANA_SYSTEM_PASSWORD=$(az keyvault secret show --vault-name orion-np-elk-kv-7njx
       --name elk-kibana-system-password --query value --output tsv)
+    - export LOGSTASH_PASSWORD=$(az keyvault secret show --vault-name orion-np-elk-kv-7njx
+      --name elk-logstash-password --query value --output tsv)
     - cd ansible
     - ansible-playbook --private-key /tmp/elk_key elk.yml
 
