@@ -1,7 +1,10 @@
 # Docs:
 # - https://www.elastic.co/docs/reference/kibana/configuration-reference/general-settings
 
-# Configuration of Kibana, written by Ansible to /etc/kibana/kibana.yml.
+# Tells Kibana: show yourself on port 5601, and read Elasticsearch.
+# Template because of the password of kibana_system, filled in by Ansible.
+
+# Written by Ansible to /etc/kibana/kibana.yml.
 # Change it here, never on the VM: the next run of the playbook would erase the change.
 
 # Listens on every address of the VM. The network rules of Azure (platform/elk.tf) decide who
