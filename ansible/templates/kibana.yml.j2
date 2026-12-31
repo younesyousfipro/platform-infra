@@ -1,0 +1,19 @@
+# Docs:
+# - https://www.elastic.co/docs/reference/kibana/configuration-reference/general-settings
+
+# Configuration of Kibana, written by Ansible to /etc/kibana/kibana.yml.
+# Change it here, never on the VM: the next run of the playbook would erase the change.
+
+# Listens on every address of the VM. The network rules of Azure (platform/elk.tf) decide who
+# can reach it: only the runner, on this port.
+server.host: "0.0.0.0"
+server.port: 5601
+
+# Address typed in the browser, at the end of the SSH tunnel. Kibana uses it to write its links.
+server.publicBaseUrl: "http://localhost:5601"
+
+# Where the logs are, and the account Kibana uses for its own work. A person logs in with
+# another account.
+elasticsearch.hosts: ["{{ elasticsearch_url }}"]
+elasticsearch.username: "kibana_system"
+elasticsearch.password: "{{ kibana_system_password }}"

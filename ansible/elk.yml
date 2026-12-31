@@ -1,5 +1,6 @@
 # Docs:
 # - https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-elasticsearch-with-debian-package
+# - https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-kibana-with-debian-package
 # - https://www.elastic.co/docs/reference/elasticsearch/command-line-tools/reset-password
 # - https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-change-password
 # - https://docs.ansible.com/ansible/latest/collections/ansible/builtin/deb822_repository_module.html
@@ -7,8 +8,8 @@
 ---
 # ELK VM: stores and displays the logs of the platform
 # Run by the pipeline (job configure-elk) after each apply of platform/.
-# The password comes from the key vault of ELK, through an environment variable:
-#   ELASTIC_PASSWORD=... ansible-playbook elk.yml
+# The passwords come from the key vault of ELK, through environment variables:
+#   ELASTIC_PASSWORD=... KIBANA_SYSTEM_PASSWORD=... ansible-playbook elk.yml
 - name: Configure the ELK VM
   hosts: elk
   become: true
@@ -19,6 +20,8 @@
     elasticsearch_url: http://127.0.0.1:9200
     # Administrator of Elasticsearch
     elastic_password: "{{ lookup('ansible.builtin.env', 'ELASTIC_PASSWORD') }}"
+    # Account used by Kibana to talk to Elasticsearch
+    kibana_system_password: "{{ lookup('ansible.builtin.env', 'KIBANA_SYSTEM_PASSWORD') }}"
 
   handlers:
     - name: Restart Elasticsearch
@@ -27,11 +30,19 @@
         state: restarted
         daemon_reload: true
 
+    - name: Restart Kibana
+      ansible.builtin.systemd_service:
+        name: kibana
+        state: restarted
+        daemon_reload: true
+
   tasks:
     - name: Stop early if a password is missing
       ansible.builtin.assert:
-        that: elastic_password | length > 0
-        fail_msg: ELASTIC_PASSWORD is empty, see the comment at the top of elk.yml
+        that:
+          - elastic_password | length > 0
+          - kibana_system_password | length > 0
+        fail_msg: A password is empty, see the comment at the top of elk.yml
         quiet: true
 
     # Elastic's own repository: Ubuntu does not ship Elasticsearch or Kibana
@@ -119,4 +130,72 @@
         url_username: elastic
         url_password: "{{ elastic_password }}"
         force_basic_auth: true
+      no_log: true
+
+    # -------------------------------------------------------------------------
+    # Kibana: displays what Elasticsearch stores
+    # -------------------------------------------------------------------------
+
+    # Elasticsearch creates the account "kibana_system" by itself, without a known password
+    # 200: it already has the password of the key vault
+    # 401: it does not, the next task sets it
+    - name: Try the kibana_system password of the key vault
+      ansible.builtin.uri:
+        url: "{{ elasticsearch_url }}/_security/_authenticate"
+        url_username: kibana_system
+        url_password: "{{ kibana_system_password }}"
+        force_basic_auth: true
+        status_code: [200, 401]
+      register: kibana_system_login
+      no_log: true
+
+    - name: Set the kibana_system password of the key vault
+      ansible.builtin.uri:
+        url: "{{ elasticsearch_url }}/_security/user/kibana_system/_password"
+        method: POST
+        url_username: elastic
+        url_password: "{{ elastic_password }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          password: "{{ kibana_system_password }}"
+      when: kibana_system_login.status == 401
+      changed_when: true
+      no_log: true
+
+    - name: Install Kibana
+      ansible.builtin.apt:
+        name: "kibana={{ elk_version }}"
+
+    # The file holds a password: readable by root and Kibana only
+    - name: Write the configuration of Kibana
+      ansible.builtin.template:
+        src: kibana.yml.j2
+        dest: /etc/kibana/kibana.yml
+        owner: root
+        group: kibana
+        mode: "0640"
+      notify: Restart Kibana
+      no_log: true
+
+    - name: Apply the new configuration of Kibana now
+      ansible.builtin.meta: flush_handlers
+
+    - name: Start Kibana now and at every boot
+      ansible.builtin.systemd_service:
+        name: kibana
+        state: started
+        enabled: true
+
+    # The first start takes a minute or two: Kibana prepares its own data in Elasticsearch
+    - name: Check that Kibana answers
+      ansible.builtin.uri:
+        url: http://127.0.0.1:5601/api/status
+        url_username: elastic
+        url_password: "{{ elastic_password }}"
+        force_basic_auth: true
+      register: kibana_status
+      until: kibana_status.status == 200
+      retries: 36
+      delay: 5
       no_log: true
