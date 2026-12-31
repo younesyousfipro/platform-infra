@@ -156,7 +156,8 @@ resource "azurerm_kubernetes_cluster" "aks" {
   node_resource_group = "orion-np-aks-nodes-rg" # created and managed by AKS: nodes, disks, load balancers
   sku_tier            = "Free"                  # control plane free of charge, without uptime guarantee
 
-  # Kubernetes version. Upgrading is never automatic.
+  # Kubernetes version of the control plane. Upgrading is never automatic.
+  # Change orchestrator_version below at the same time: it is the version of the node.
   kubernetes_version = "1.36"
 
   # The API has a private address only under the name orion-np-aks.<our DNS zone>.
@@ -183,6 +184,9 @@ resource "azurerm_kubernetes_cluster" "aks" {
     vm_size        = "Standard_D4as_v6" # 4 vCPU: the minimum AKS accepts for a system pool
     node_count     = 1
     vnet_subnet_id = azurerm_subnet.platform["aks"].id
+
+    # Kubernetes version of the node. Without this line, an upgrade would stop at the control plane.
+    orchestrator_version = "1.36"
 
     upgrade_settings {
       max_surge = "10%" # AKS default, rounded up: one temporary node during an upgrade
