@@ -224,7 +224,7 @@ rm ~/.ssh/orion-elk
 ```
 
 Tant que la clé est sur le poste, `elk.yml` peut être essayé avant d'être poussé. Il a besoin des trois
-mots de passe d'ELK, lus dans le même coffre :
+mots de passe d'ELK et de la clé de Kibana, lus dans le même coffre :
 
 ```sh
 cd ansible
@@ -232,6 +232,7 @@ export HTTPS_PROXY=socks5h://localhost:1080
 export ELASTIC_PASSWORD=$(az keyvault secret show --vault-name orion-np-elk-kv-7njx --name elk-elastic-password --query value -o tsv)
 export KIBANA_SYSTEM_PASSWORD=$(az keyvault secret show --vault-name orion-np-elk-kv-7njx --name elk-kibana-system-password --query value -o tsv)
 export LOGSTASH_PASSWORD=$(az keyvault secret show --vault-name orion-np-elk-kv-7njx --name elk-logstash-password --query value -o tsv)
+export KIBANA_ENCRYPTION_KEY=$(az keyvault secret show --vault-name orion-np-elk-kv-7njx --name elk-kibana-encryption-key --query value -o tsv)
 unset HTTPS_PROXY
 
 ansible-playbook elk.yml   # deux fois : la seconde doit afficher changed=0

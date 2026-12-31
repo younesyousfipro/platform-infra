@@ -11,8 +11,9 @@
 ---
 # ELK VM: stores and displays the logs of the platform
 # Run by the pipeline (job configure-elk) after each apply of platform/.
-# The passwords come from the key vault of ELK, through environment variables:
-#   ELASTIC_PASSWORD=... KIBANA_SYSTEM_PASSWORD=... LOGSTASH_PASSWORD=... ansible-playbook elk.yml
+# The passwords and the key of Kibana come from the key vault of ELK, through environment variables:
+#   ELASTIC_PASSWORD=... KIBANA_SYSTEM_PASSWORD=... LOGSTASH_PASSWORD=... KIBANA_ENCRYPTION_KEY=...
+#   ansible-playbook elk.yml
 - name: Configure the ELK VM
   hosts: elk
   become: true
@@ -27,6 +28,8 @@
     kibana_system_password: "{{ lookup('ansible.builtin.env', 'KIBANA_SYSTEM_PASSWORD') }}"
     # Account used by Logstash to write the logs in Elasticsearch
     logstash_password: "{{ lookup('ansible.builtin.env', 'LOGSTASH_PASSWORD') }}"
+    # Key used by Kibana to encrypt its alerts
+    kibana_encryption_key: "{{ lookup('ansible.builtin.env', 'KIBANA_ENCRYPTION_KEY') }}"
 
   handlers:
     - name: Restart Elasticsearch
@@ -48,13 +51,14 @@
         daemon_reload: true
 
   tasks:
-    - name: Stop early if a password is missing
+    - name: Stop early if a password or the key is missing
       ansible.builtin.assert:
         that:
           - elastic_password | length > 0
           - kibana_system_password | length > 0
           - logstash_password | length > 0
-        fail_msg: A password is empty, see the comment at the top of elk.yml
+          - kibana_encryption_key | length > 0
+        fail_msg: A password or the key is empty, see the comment at the top of elk.yml
         quiet: true
 
     # Elastic's own repository: Ubuntu does not ship Elasticsearch or Kibana
@@ -219,7 +223,7 @@
       ansible.builtin.apt:
         name: "kibana={{ elk_version }}"
 
-    # The file holds a password: readable by root and Kibana only
+    # The file holds a password and a key: readable by root and Kibana only
     - name: Write the configuration of Kibana
       ansible.builtin.template:
         src: kibana.yml.j2

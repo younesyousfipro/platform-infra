@@ -184,7 +184,7 @@ apply-platform:
 # The VM must be started first, or the job fails: unreachable.
 # The SSH key and the passwords come from the key vault of ELK. The key goes to /tmp, which
 # disappears with the job: the project folder stays on the runner from one job to the next.
-# The passwords go to variables, never printed: the job log is public.
+# The passwords and the key of Kibana go to variables, never printed: the job log is public.
 configure-elk:
   stage: configure
   extends: [.azure, .ansible]
@@ -205,6 +205,8 @@ configure-elk:
       --name elk-kibana-system-password --query value --output tsv)
     - export LOGSTASH_PASSWORD=$(az keyvault secret show --vault-name orion-np-elk-kv-7njx
       --name elk-logstash-password --query value --output tsv)
+    - export KIBANA_ENCRYPTION_KEY=$(az keyvault secret show --vault-name orion-np-elk-kv-7njx
+      --name elk-kibana-encryption-key --query value --output tsv)
     - cd ansible
     - ansible-playbook --private-key /tmp/elk_key elk.yml
 
