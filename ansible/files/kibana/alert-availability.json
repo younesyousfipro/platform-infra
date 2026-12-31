@@ -1,0 +1,25 @@
+{
+  "name": "MicroCRM - The front or the back no longer answers (staging)",
+  "tags": [
+    "microcrm",
+    "availability"
+  ],
+  "schedule": {
+    "interval": "1m"
+  },
+  "params": {
+    "searchType": "esqlQuery",
+    "esqlQuery": {
+      "esql": "FROM logs-microcrm.health-staging | WHERE http.response.status_code == 200 | STATS front = COUNT(*) WHERE service.name == \"front\", back = COUNT(*) WHERE service.name == \"back\" | WHERE front == 0 OR back == 0"
+    },
+    "timeField": "@timestamp",
+    "timeWindowSize": 5,
+    "timeWindowUnit": "m",
+    "threshold": [
+      0
+    ],
+    "thresholdComparator": ">",
+    "size": 0,
+    "groupBy": "all"
+  }
+}

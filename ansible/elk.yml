@@ -7,6 +7,8 @@
 # - https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-security-change-password
 # - https://www.elastic.co/docs/manage-data/lifecycle/index-lifecycle-management/tutorial-customize-built-in-policies
 # - https://www.elastic.co/docs/api/doc/kibana/group/endpoint-dashboards
+# - https://www.elastic.co/docs/api/doc/kibana/group/endpoint-alerting
+# - https://www.elastic.co/docs/explore-analyze/alerting/alerts/rule-type-es-query
 # - https://docs.ansible.com/ansible/latest/collections/ansible/builtin/deb822_repository_module.html
 # - https://docs.ansible.com/ansible/latest/collections/ansible/builtin/uri_module.html
 ---
@@ -31,6 +33,18 @@
     logstash_password: "{{ lookup('ansible.builtin.env', 'LOGSTASH_PASSWORD') }}"
     # Key used by Kibana to encrypt its alerts
     kibana_encryption_key: "{{ lookup('ansible.builtin.env', 'KIBANA_ENCRYPTION_KEY') }}"
+    # Alerts of Kibana. Kibana only accepts a UUID as their id: generated once, never changed.
+    alerts:
+      - id: 6767d8de-d280-4950-a5ed-383d6a3557d6
+        file: alert-availability.json
+      - id: c239f493-c7be-46d9-b501-9aeb4e4d9ab5
+        file: alert-performance.json
+      - id: 43a72275-4c52-410f-9a02-352910139ae7
+        file: alert-security.json
+    # "Elasticsearch query": an alert based on a query
+    alert_type:
+      rule_type_id: .es-query
+      consumer: stackAlerts
 
   handlers:
     - name: Restart Elasticsearch
@@ -274,6 +288,43 @@
       loop:
         - performance
         - security
+      no_log: true
+
+    # Each alert asks its question every minute, and is raised when the query returns a line.
+    # They are seen in Kibana only: sending an email needs a paid license.
+    # 200: the alert existed, it now has the content of the file
+    # 404: it does not exist yet, the next task creates it
+    - name: Update the alerts
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:5601/api/alerting/rule/{{ item.id }}"
+        method: PUT
+        url_username: elastic
+        url_password: "{{ elastic_password }}"
+        force_basic_auth: true
+        headers:
+          kbn-xsrf: "true"
+        body_format: json
+        body: "{{ lookup('ansible.builtin.file', 'kibana/' + item.file) }}"
+        status_code: [200, 404]
+      loop: "{{ alerts }}"
+      register: alert_updates
+      no_log: true
+
+    # The type of an alert is only accepted at its creation: it is added here, not in the files
+    - name: Create the missing alerts
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:5601/api/alerting/rule/{{ item.item.id }}"
+        method: POST
+        url_username: elastic
+        url_password: "{{ elastic_password }}"
+        force_basic_auth: true
+        headers:
+          kbn-xsrf: "true"
+        body_format: json
+        body: "{{ lookup('ansible.builtin.file', 'kibana/' + item.item.file) | from_json | combine(alert_type) }}"
+      loop: "{{ alert_updates.results }}"
+      when: item.status == 404
+      changed_when: true
       no_log: true
 
     # -------------------------------------------------------------------------
