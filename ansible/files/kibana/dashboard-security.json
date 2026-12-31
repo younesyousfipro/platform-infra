@@ -1,0 +1,510 @@
+{
+  "title": "MicroCRM - Security",
+  "description": "Who visits the application, and is somebody looking for a way in? Covers dev and staging, both open to the Internet.",
+  "time_range": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh_interval": {
+    "pause": false,
+    "value": 30000
+  },
+  "panels": [
+    {
+      "type": "vis",
+      "grid": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 7
+      },
+      "config": {
+        "type": "metric",
+        "title": "Visitors",
+        "description": "Number of different IP addresses that called dev or staging, our own tests included.",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM logs-microcrm-dev, logs-microcrm-staging | WHERE http.request.method IS NOT NULL | STATS addresses = COUNT_DISTINCT(client.ip)"
+        },
+        "metrics": [
+          {
+            "type": "primary",
+            "column": "addresses",
+            "label": "distinct IP addresses",
+            "format": {
+              "type": "number",
+              "decimals": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 24,
+        "y": 0,
+        "w": 24,
+        "h": 7
+      },
+      "config": {
+        "type": "metric",
+        "title": "Declared bots",
+        "description": "Share of the addresses whose program says it is a bot or a scanner. The real share may be higher: a program chooses the name it gives.",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM logs-microcrm-dev, logs-microcrm-staging | WHERE http.request.method IS NOT NULL | EVAL visitor = CASE(user_agent.original LIKE \"*k6*\", \"Our k6 test\", user_agent.original RLIKE \".*(zgrab|InternetMeasurement|[Bb]ot|[Cc]rawl|[Ss]pider|[Ss]can|compatible).*\", \"Declared bot\", user_agent.original LIKE \"Mozilla/*\", \"Browser (as declared)\", \"Other program\") | STATS bots = COUNT_DISTINCT(client.ip) WHERE visitor == \"Declared bot\", total = COUNT_DISTINCT(client.ip) | EVAL percentage = 100.0 * bots / total | KEEP percentage"
+        },
+        "metrics": [
+          {
+            "type": "primary",
+            "column": "percentage",
+            "label": "share of the IP addresses",
+            "format": {
+              "type": "number",
+              "decimals": 0,
+              "suffix": " %"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 0,
+        "y": 7,
+        "w": 24,
+        "h": 12
+      },
+      "config": {
+        "type": "xy",
+        "title": "Visitors by type",
+        "description": "Distinct IP addresses, by the program they say they use. A bot can pretend to be a browser. The latest bar appears once its time slice is over: choose a shorter period to see it sooner.",
+        "layers": [
+          {
+            "type": "bar_stacked",
+            "data_source": {
+              "type": "esql",
+              "query": "FROM logs-microcrm-dev, logs-microcrm-staging | WHERE http.request.method IS NOT NULL | EVAL visitor = CASE(user_agent.original LIKE \"*k6*\", \"Our k6 test\", user_agent.original RLIKE \".*(zgrab|InternetMeasurement|[Bb]ot|[Cc]rawl|[Ss]pider|[Ss]can|compatible).*\", \"Declared bot\", user_agent.original LIKE \"Mozilla/*\", \"Browser (as declared)\", \"Other program\") | STATS addresses = COUNT_DISTINCT(client.ip) BY time = BUCKET(@timestamp, 60, ?_tstart, ?_tend), visitor"
+            },
+            "x": {
+              "column": "time"
+            },
+            "y": [
+              {
+                "column": "addresses"
+              }
+            ],
+            "breakdown_by": {
+              "column": "visitor",
+              "color": {
+                "mode": "categorical",
+                "palette": "default",
+                "mapping": [
+                  {
+                    "values": [
+                      "Browser (as declared)"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#257de0"
+                    }
+                  },
+                  {
+                    "values": [
+                      "Declared bot"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#f47230"
+                    }
+                  },
+                  {
+                    "values": [
+                      "Other program"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#00b894"
+                    }
+                  },
+                  {
+                    "values": [
+                      "Our k6 test"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#c3c3c3"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "legend": {
+          "visibility": "visible",
+          "position": "bottom",
+          "layout": {
+            "type": "list"
+          }
+        },
+        "axis": {
+          "x": {
+            "title": {
+              "visible": false
+            }
+          },
+          "y": {
+            "title": {
+              "visible": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 24,
+        "y": 7,
+        "w": 24,
+        "h": 12
+      },
+      "config": {
+        "type": "xy",
+        "title": "Requests to unknown pages over time",
+        "description": "When somebody looks for a page MicroCRM does not have, on each environment. The latest bar appears once its time slice is over: choose a shorter period to see it sooner.",
+        "layers": [
+          {
+            "type": "bar_stacked",
+            "data_source": {
+              "type": "esql",
+              "query": "FROM logs-microcrm-dev, logs-microcrm-staging | WHERE http.request.method IS NOT NULL AND NOT url.path RLIKE \"/(index[.]html|favicon[.](png|ico)|robots[.]txt|(main|polyfills|styles|chunk)-[A-Za-z0-9]+[.](js|css)|api(/|/(persons|organizations|profile)(/.*)?)?|(persons|organizations)/.*|[.]well-known/acme-challenge/.*)?\" | STATS requests = COUNT(*) BY time = BUCKET(@timestamp, 60, ?_tstart, ?_tend), service.environment"
+            },
+            "x": {
+              "column": "time"
+            },
+            "y": [
+              {
+                "column": "requests"
+              }
+            ],
+            "breakdown_by": {
+              "column": "service.environment",
+              "color": {
+                "mode": "categorical",
+                "palette": "default",
+                "mapping": [
+                  {
+                    "values": [
+                      "dev"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#ee7fac"
+                    }
+                  },
+                  {
+                    "values": [
+                      "staging"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#9887ef"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "legend": {
+          "visibility": "visible",
+          "position": "bottom",
+          "layout": {
+            "type": "list"
+          }
+        },
+        "axis": {
+          "x": {
+            "title": {
+              "visible": false
+            }
+          },
+          "y": {
+            "title": {
+              "visible": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 0,
+        "y": 19,
+        "w": 16,
+        "h": 16
+      },
+      "config": {
+        "type": "xy",
+        "title": "Most requested unknown pages",
+        "description": "The color shows what the visitor is probably looking for.",
+        "layers": [
+          {
+            "type": "bar_horizontal_stacked",
+            "data_source": {
+              "type": "esql",
+              "query": "FROM logs-microcrm-dev, logs-microcrm-staging | WHERE http.request.method IS NOT NULL AND NOT url.path RLIKE \"/(index[.]html|favicon[.](png|ico)|robots[.]txt|(main|polyfills|styles|chunk)-[A-Za-z0-9]+[.](js|css)|api(/|/(persons|organizations|profile)(/.*)?)?|(persons|organizations)/.*|[.]well-known/acme-challenge/.*)?\" | EVAL target = CASE(url.path RLIKE \".*([.]env|[.]git|[.]aws|config|[.]ya?ml|[.]bak|[.]sql).*\", \"Secret or configuration\", url.path RLIKE \".*(/ecp|/owa|developmentserver|cgi-bin|[.]php|/wp-|admin|login|manager|actuator|solr|jenkins).*\", \"Server or admin tool\", url.path RLIKE \"/(pub|files|downloads?|uploads?|backups?|tmp|public)(/.*)?\", \"Open folder\", url.path RLIKE \".*(sitemap|security[.]txt|ads[.]txt).*\", \"Site map\", \"Other\") | STATS requests = COUNT(*) BY url.path, target | SORT requests DESC, url.path | LIMIT 8"
+            },
+            "x": {
+              "column": "url.path"
+            },
+            "y": [
+              {
+                "column": "requests"
+              }
+            ],
+            "breakdown_by": {
+              "column": "target",
+              "color": {
+                "mode": "categorical",
+                "palette": "default",
+                "mapping": [
+                  {
+                    "values": [
+                      "Server or admin tool"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#f2a600"
+                    }
+                  },
+                  {
+                    "values": [
+                      "Open folder"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#ee7fac"
+                    }
+                  },
+                  {
+                    "values": [
+                      "Secret or configuration"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#9887ef"
+                    }
+                  },
+                  {
+                    "values": [
+                      "Site map"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#00b894"
+                    }
+                  },
+                  {
+                    "values": [
+                      "Other"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#c3c3c3"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "legend": {
+          "visibility": "visible",
+          "position": "bottom",
+          "layout": {
+            "type": "list"
+          }
+        },
+        "axis": {
+          "x": {
+            "title": {
+              "visible": false
+            }
+          },
+          "y": {
+            "title": {
+              "visible": false
+            }
+          }
+        },
+        "styling": {
+          "bars": {
+            "data_labels": {
+              "visible": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 16,
+        "y": 19,
+        "w": 16,
+        "h": 16
+      },
+      "config": {
+        "type": "xy",
+        "title": "Distinct paths tried by address",
+        "description": "An address that tries many paths is exploring the application. The color shows the program it says it uses.",
+        "layers": [
+          {
+            "type": "bar_horizontal_stacked",
+            "data_source": {
+              "type": "esql",
+              "query": "FROM logs-microcrm-dev, logs-microcrm-staging | WHERE http.request.method IS NOT NULL AND client.ip IS NOT NULL | EVAL visitor = CASE(user_agent.original LIKE \"*k6*\", \"Our k6 test\", user_agent.original RLIKE \".*(zgrab|InternetMeasurement|[Bb]ot|[Cc]rawl|[Ss]pider|[Ss]can|compatible).*\", \"Declared bot\", user_agent.original LIKE \"Mozilla/*\", \"Browser (as declared)\", \"Other program\") | EVAL address = TO_STRING(client.ip) | STATS paths = COUNT_DISTINCT(url.path), programs = COUNT_DISTINCT(visitor), one = MAX(visitor) BY address | EVAL visitor = CASE(programs > 1, \"Several programs\", one) | SORT paths DESC | LIMIT 8 | KEEP address, paths, visitor"
+            },
+            "x": {
+              "column": "address"
+            },
+            "y": [
+              {
+                "column": "paths"
+              }
+            ],
+            "breakdown_by": {
+              "column": "visitor",
+              "color": {
+                "mode": "categorical",
+                "palette": "default",
+                "mapping": [
+                  {
+                    "values": [
+                      "Browser (as declared)"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#257de0"
+                    }
+                  },
+                  {
+                    "values": [
+                      "Declared bot"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#f47230"
+                    }
+                  },
+                  {
+                    "values": [
+                      "Other program"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#00b894"
+                    }
+                  },
+                  {
+                    "values": [
+                      "Our k6 test"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#c3c3c3"
+                    }
+                  },
+                  {
+                    "values": [
+                      "Several programs"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#9887ef"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "legend": {
+          "visibility": "visible",
+          "position": "bottom",
+          "layout": {
+            "type": "list"
+          }
+        },
+        "axis": {
+          "x": {
+            "title": {
+              "visible": false
+            }
+          },
+          "y": {
+            "title": {
+              "visible": false
+            }
+          }
+        },
+        "styling": {
+          "bars": {
+            "data_labels": {
+              "visible": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 32,
+        "y": 19,
+        "w": 16,
+        "h": 16
+      },
+      "config": {
+        "type": "data_table",
+        "title": "Bots and other programs",
+        "description": "Names given by the programs that are not browsers.",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM logs-microcrm-dev, logs-microcrm-staging | WHERE http.request.method IS NOT NULL | EVAL visitor = CASE(user_agent.original LIKE \"*k6*\", \"Our k6 test\", user_agent.original RLIKE \".*(zgrab|InternetMeasurement|[Bb]ot|[Cc]rawl|[Ss]pider|[Ss]can|compatible).*\", \"Declared bot\", user_agent.original LIKE \"Mozilla/*\", \"Browser (as declared)\", \"Other program\") | WHERE visitor IN (\"Declared bot\", \"Other program\") | EVAL program = REPLACE(user_agent.original, \"^.*compatible; ([^;)]+).*$\", \"$1\") | STATS addresses = COUNT_DISTINCT(client.ip), requests = COUNT(*) BY program | SORT addresses DESC, requests DESC | LIMIT 8"
+        },
+        "rows": [
+          {
+            "column": "program",
+            "label": "Program"
+          }
+        ],
+        "metrics": [
+          {
+            "column": "addresses",
+            "label": "Addresses"
+          },
+          {
+            "column": "requests",
+            "label": "Requests"
+          }
+        ],
+        "styling": {
+          "density": {
+            "height": {
+              "value": {
+                "type": "auto"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

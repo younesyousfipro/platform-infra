@@ -1,8 +1,9 @@
 # Docs:
 # - https://www.elastic.co/docs/reference/kibana/configuration-reference/general-settings
+# - https://www.elastic.co/docs/deploy-manage/security/secure-saved-objects
 
 # Tells Kibana: show yourself on port 5601, and read Elasticsearch.
-# Template because of the password of kibana_system, filled in by Ansible.
+# Template because of the password of kibana_system and the encryption key, filled in by Ansible.
 
 # Written by Ansible to /etc/kibana/kibana.yml.
 # Change it here, never on the VM: the next run of the playbook would erase the change.
@@ -20,3 +21,7 @@ server.publicBaseUrl: "http://localhost:5601"
 elasticsearch.hosts: ["{{ elasticsearch_url }}"]
 elasticsearch.username: "kibana_system"
 elasticsearch.password: "{{ kibana_system_password }}"
+
+# Key that encrypts the alerts before they are stored in Elasticsearch. Without it, Kibana
+# refuses to create any alert. If it changes, the existing alerts stop working.
+xpack.encryptedSavedObjects.encryptionKey: "{{ kibana_encryption_key }}"

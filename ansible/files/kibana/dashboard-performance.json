@@ -1,0 +1,573 @@
+{
+  "title": "MicroCRM - Performance",
+  "description": "Is the staging environment up, fast, and without errors?",
+  "time_range": {
+    "from": "now-3h",
+    "to": "now"
+  },
+  "refresh_interval": {
+    "pause": false,
+    "value": 30000
+  },
+  "panels": [
+    {
+      "type": "vis",
+      "grid": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "config": {
+        "type": "metric",
+        "title": "Last sign of life of the back",
+        "description": "Time since the gateway last got a correct answer from the back. The gateway asks every 30 seconds. Green: less than 1 minute. Orange: 1 to 5 minutes. Red: more than 5 minutes, the back is probably down.",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM logs-microcrm.health-staging | WHERE service.name == \"back\" AND http.response.status_code == 200 | STATS last_seen = MAX(@timestamp) | EVAL seconds = DATE_DIFF(\"seconds\", last_seen, NOW()) | KEEP seconds"
+        },
+        "metrics": [
+          {
+            "type": "primary",
+            "column": "seconds",
+            "label": "seconds ago",
+            "format": {
+              "type": "number",
+              "decimals": 0,
+              "suffix": " s"
+            },
+            "color": {
+              "type": "dynamic",
+              "range": "absolute",
+              "steps": [
+                {
+                  "lt": 60,
+                  "color": "#0aac23"
+                },
+                {
+                  "gte": 60,
+                  "lt": 300,
+                  "color": "#fbb315"
+                },
+                {
+                  "gte": 300,
+                  "color": "#dc3c3d"
+                }
+              ]
+            },
+            "apply_color_to": "background"
+          }
+        ]
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "config": {
+        "type": "metric",
+        "title": "Response time (p95)",
+        "description": "95 % of the requests are answered faster than this. Measured on the server, without the network of the visitor. Green: less than 200 ms. Orange: 200 to 500 ms. Red: more than 500 ms, the limit of our load test.",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM logs-microcrm-staging | WHERE http.request.method IS NOT NULL | STATS p95_ms = PERCENTILE(duration_ms, 95)"
+        },
+        "metrics": [
+          {
+            "type": "primary",
+            "column": "p95_ms",
+            "label": "for 95 % of the requests",
+            "format": {
+              "type": "number",
+              "decimals": 0,
+              "suffix": " ms"
+            },
+            "color": {
+              "type": "dynamic",
+              "range": "absolute",
+              "steps": [
+                {
+                  "lt": 200,
+                  "color": "#0aac23"
+                },
+                {
+                  "gte": 200,
+                  "lt": 500,
+                  "color": "#fbb315"
+                },
+                {
+                  "gte": 500,
+                  "color": "#dc3c3d"
+                }
+              ]
+            },
+            "apply_color_to": "background"
+          }
+        ]
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 24,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "config": {
+        "type": "metric",
+        "title": "Failed requests (5xx)",
+        "description": "Share of the requests that failed because of the application. A page that does not exist (404) is not counted: it is an error of the visitor. Green: none. Orange: less than 1 %. Red: 1 % or more.",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM logs-microcrm-staging | WHERE http.request.method IS NOT NULL | STATS errors = COUNT(*) WHERE http.response.status_code >= 500, total = COUNT(*) | EVAL percentage = 100.0 * errors / total | KEEP percentage"
+        },
+        "metrics": [
+          {
+            "type": "primary",
+            "column": "percentage",
+            "label": "share of all the requests",
+            "format": {
+              "type": "number",
+              "decimals": 2,
+              "suffix": " %"
+            },
+            "color": {
+              "type": "dynamic",
+              "range": "absolute",
+              "steps": [
+                {
+                  "lt": 0.01,
+                  "color": "#0aac23"
+                },
+                {
+                  "gte": 0.01,
+                  "lt": 1,
+                  "color": "#fbb315"
+                },
+                {
+                  "gte": 1,
+                  "color": "#dc3c3d"
+                }
+              ]
+            },
+            "apply_color_to": "background"
+          }
+        ]
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 36,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "config": {
+        "type": "metric",
+        "title": "Requests",
+        "description": "Number of requests received by the front and the back, without the health checks.",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM logs-microcrm-staging | WHERE http.request.method IS NOT NULL | STATS requests = COUNT(*)"
+        },
+        "metrics": [
+          {
+            "type": "primary",
+            "column": "requests",
+            "label": "over the selected period",
+            "format": {
+              "type": "number",
+              "decimals": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 0,
+        "y": 7,
+        "w": 24,
+        "h": 12
+      },
+      "config": {
+        "type": "xy",
+        "title": "Requests over time",
+        "description": "Requests received by each service. No bar means no visitor. The latest bar appears once its time slice is over: choose a shorter period to see it sooner.",
+        "layers": [
+          {
+            "type": "bar_stacked",
+            "data_source": {
+              "type": "esql",
+              "query": "FROM logs-microcrm-staging | WHERE http.request.method IS NOT NULL | STATS requests = COUNT(*) BY time = BUCKET(@timestamp, 60, ?_tstart, ?_tend), service.name"
+            },
+            "x": {
+              "column": "time"
+            },
+            "y": [
+              {
+                "column": "requests"
+              }
+            ],
+            "breakdown_by": {
+              "column": "service.name",
+              "color": {
+                "mode": "categorical",
+                "palette": "default",
+                "mapping": [
+                  {
+                    "values": [
+                      "front"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#257de0"
+                    }
+                  },
+                  {
+                    "values": [
+                      "back"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#f47230"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "legend": {
+          "visibility": "visible",
+          "position": "bottom",
+          "layout": {
+            "type": "list"
+          }
+        },
+        "axis": {
+          "x": {
+            "title": {
+              "visible": false
+            }
+          },
+          "y": {
+            "title": {
+              "visible": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 24,
+        "y": 7,
+        "w": 24,
+        "h": 12
+      },
+      "config": {
+        "type": "xy",
+        "title": "Response time over time (p95, ms)",
+        "description": "95 % of the requests are answered faster than this, for each service. The latest bar appears once its time slice is over: choose a shorter period to see it sooner.",
+        "layers": [
+          {
+            "type": "bar",
+            "data_source": {
+              "type": "esql",
+              "query": "FROM logs-microcrm-staging | WHERE http.request.method IS NOT NULL | STATS p95_ms = PERCENTILE(duration_ms, 95) BY time = BUCKET(@timestamp, 60, ?_tstart, ?_tend), service.name"
+            },
+            "x": {
+              "column": "time"
+            },
+            "y": [
+              {
+                "column": "p95_ms"
+              }
+            ],
+            "breakdown_by": {
+              "column": "service.name",
+              "color": {
+                "mode": "categorical",
+                "palette": "default",
+                "mapping": [
+                  {
+                    "values": [
+                      "front"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#257de0"
+                    }
+                  },
+                  {
+                    "values": [
+                      "back"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#f47230"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "legend": {
+          "visibility": "visible",
+          "position": "bottom",
+          "layout": {
+            "type": "list"
+          }
+        },
+        "axis": {
+          "x": {
+            "title": {
+              "visible": false
+            }
+          },
+          "y": {
+            "title": {
+              "visible": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 12
+      },
+      "config": {
+        "type": "xy",
+        "title": "Responses by result",
+        "description": "Client error (4xx): the visitor asked for something wrong. Server error (5xx): the application failed. The latest bar appears once its time slice is over: choose a shorter period to see it sooner.",
+        "layers": [
+          {
+            "type": "bar_stacked",
+            "data_source": {
+              "type": "esql",
+              "query": "FROM logs-microcrm-staging | WHERE http.request.method IS NOT NULL | EVAL result = CASE(http.response.status_code >= 500, \"Server error (5xx)\", http.response.status_code >= 400, \"Client error (4xx)\", \"Success\") | STATS requests = COUNT(*) BY time = BUCKET(@timestamp, 60, ?_tstart, ?_tend), result"
+            },
+            "x": {
+              "column": "time"
+            },
+            "y": [
+              {
+                "column": "requests"
+              }
+            ],
+            "breakdown_by": {
+              "column": "result",
+              "color": {
+                "mode": "categorical",
+                "palette": "default",
+                "mapping": [
+                  {
+                    "values": [
+                      "Success"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#84b9f3"
+                    }
+                  },
+                  {
+                    "values": [
+                      "Client error (4xx)"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#f2a600"
+                    }
+                  },
+                  {
+                    "values": [
+                      "Server error (5xx)"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#ec4647"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "legend": {
+          "visibility": "visible",
+          "position": "bottom",
+          "layout": {
+            "type": "list"
+          }
+        },
+        "axis": {
+          "x": {
+            "title": {
+              "visible": false
+            }
+          },
+          "y": {
+            "title": {
+              "visible": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 24,
+        "y": 19,
+        "w": 24,
+        "h": 12
+      },
+      "config": {
+        "type": "xy",
+        "title": "Slowest API calls (p95, ms)",
+        "description": "Where to look first when the application is slow. The color shows the kind of data requested.",
+        "layers": [
+          {
+            "type": "bar_horizontal_stacked",
+            "data_source": {
+              "type": "esql",
+              "query": "FROM logs-microcrm-staging | WHERE service.name == \"back\" AND http.request.method IS NOT NULL | EVAL call = CONCAT(http.request.method, \" \", url.path), data = CASE(url.path LIKE \"/api/persons*\", \"Persons\", url.path LIKE \"/api/organizations*\", \"Organizations\", \"Other\") | STATS p95_ms = ROUND(PERCENTILE(duration_ms, 95), 1) BY call, data | SORT p95_ms DESC | LIMIT 8"
+            },
+            "x": {
+              "column": "call"
+            },
+            "y": [
+              {
+                "column": "p95_ms"
+              }
+            ],
+            "breakdown_by": {
+              "column": "data",
+              "color": {
+                "mode": "categorical",
+                "palette": "default",
+                "mapping": [
+                  {
+                    "values": [
+                      "Persons"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#00b894"
+                    }
+                  },
+                  {
+                    "values": [
+                      "Organizations"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#9887ef"
+                    }
+                  },
+                  {
+                    "values": [
+                      "Other"
+                    ],
+                    "color": {
+                      "type": "color_code",
+                      "value": "#c3c3c3"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "legend": {
+          "visibility": "visible",
+          "position": "bottom",
+          "layout": {
+            "type": "list"
+          }
+        },
+        "axis": {
+          "x": {
+            "title": {
+              "visible": false
+            }
+          },
+          "y": {
+            "title": {
+              "visible": false
+            }
+          }
+        },
+        "styling": {
+          "bars": {
+            "data_labels": {
+              "visible": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 0,
+        "y": 31,
+        "w": 48,
+        "h": 10
+      },
+      "config": {
+        "type": "data_table",
+        "title": "Latest errors",
+        "description": "The requests that failed (5xx), and the errors written by the front and the back, which often give the cause. The most recent first. No result: no error over the period.",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM logs-microcrm-staging | WHERE log.level IN (\"error\", \"fatal\") OR http.response.status_code >= 500 | EVAL error = REPLACE(message, \"^Servlet.*threw exception \", \"\") | STATS times = COUNT(*), last_seen = MAX(@timestamp) BY service.name, error | SORT last_seen DESC | LIMIT 10 | KEEP last_seen, service.name, error, times"
+        },
+        "rows": [
+          {
+            "column": "last_seen",
+            "label": "Last seen"
+          },
+          {
+            "column": "service.name",
+            "label": "Service"
+          },
+          {
+            "column": "error",
+            "label": "Error"
+          }
+        ],
+        "metrics": [
+          {
+            "column": "times",
+            "label": "Times"
+          }
+        ],
+        "styling": {
+          "density": {
+            "height": {
+              "value": {
+                "type": "auto"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

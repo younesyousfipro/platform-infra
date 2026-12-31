@@ -1,0 +1,25 @@
+{
+  "name": "MicroCRM - An address is looking for a way in (staging)",
+  "tags": [
+    "microcrm",
+    "security"
+  ],
+  "schedule": {
+    "interval": "1m"
+  },
+  "params": {
+    "searchType": "esqlQuery",
+    "esqlQuery": {
+      "esql": "FROM logs-microcrm-staging | WHERE http.request.method IS NOT NULL AND client.ip IS NOT NULL AND NOT url.path RLIKE \"/(index[.]html|favicon[.](png|ico)|robots[.]txt|(main|polyfills|styles|chunk)-[A-Za-z0-9]+[.](js|css)|api(/|/(persons|organizations|profile)(/.*)?)?|(persons|organizations)/.*|[.]well-known/acme-challenge/.*)?\" | EVAL address = TO_STRING(client.ip) | STATS unknown_pages = COUNT_DISTINCT(url.path) BY address | WHERE unknown_pages >= 5"
+    },
+    "timeField": "@timestamp",
+    "timeWindowSize": 10,
+    "timeWindowUnit": "m",
+    "threshold": [
+      0
+    ],
+    "thresholdComparator": ">",
+    "size": 0,
+    "groupBy": "row"
+  }
+}

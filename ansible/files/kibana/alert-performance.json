@@ -1,0 +1,25 @@
+{
+  "name": "MicroCRM - The application is slow (staging)",
+  "tags": [
+    "microcrm",
+    "performance"
+  ],
+  "schedule": {
+    "interval": "1m"
+  },
+  "params": {
+    "searchType": "esqlQuery",
+    "esqlQuery": {
+      "esql": "FROM logs-microcrm-staging | WHERE http.request.method IS NOT NULL | STATS p95_ms = PERCENTILE(duration_ms, 95), requests = COUNT(*) | WHERE p95_ms > 500 AND requests >= 50"
+    },
+    "timeField": "@timestamp",
+    "timeWindowSize": 5,
+    "timeWindowUnit": "m",
+    "threshold": [
+      0
+    ],
+    "thresholdComparator": ">",
+    "size": 0,
+    "groupBy": "all"
+  }
+}
