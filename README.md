@@ -250,7 +250,7 @@ nœud AKS : /var/log/pods/microcrm-* ─► Filebeat ─► VM ELK : Logstash �
 | Filebeat | lit les logs des pods et les envoie ; un par nœud, namespace `logging` | `cluster-config/filebeat.tf` |
 | Logstash | jette les contrôles de santé de Kubernetes, range à part ceux de la gateway, donne les mêmes champs au front et au back | `ansible/files/logstash/20-filter.conf` |
 | Elasticsearch | range les logs, un flux par environnement (`logs-microcrm-dev`, `logs-microcrm-staging`), un autre pour les contrôles de santé de la gateway (`logs-microcrm.health-*`), 30 jours | `ansible/files/elasticsearch.yml`, `ansible/elk.yml` |
-| Kibana | affiche les logs et deux dashboards, surveille avec trois alertes | `ansible/templates/kibana.yml.j2`, `ansible/files/kibana/` |
+| Kibana | affiche les logs et trois dashboards, surveille avec trois alertes | `ansible/templates/kibana.yml.j2`, `ansible/files/kibana/` |
 
 **Ouvrir Kibana**, qui n'est pas publié sur Internet :
 
@@ -266,6 +266,7 @@ Puis `http://localhost:5601`, compte `elastic`, mot de passe `elk-elastic-passwo
 |---|---|---|
 | *MicroCRM - Performance* | `staging` : disponibilité du back, temps de réponse, erreurs | `ansible/files/kibana/dashboard-performance.json` |
 | *MicroCRM - Security* | `dev` et `staging` : visiteurs, robots, pages inconnues demandées | `ansible/files/kibana/dashboard-security.json` |
+| *MicroCRM - Delivery (DORA)* | `staging` : rythme et fiabilité des livraisons. En erreur tant que personne n'a collé les données de `scripts/dora.py` (dépôt `microcrm`) | `ansible/files/kibana/dashboard-dora.json` |
 
 Le job `configure-elk` les remplace à chaque passage : une retouche faite dans Kibana est perdue si elle n'est pas reportée dans
 le fichier. Un diagramme en bâtons n'affiche une tranche de temps qu'une fois finie (5 minutes sur une période de 3 heures) :

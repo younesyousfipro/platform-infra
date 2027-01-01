@@ -1,0 +1,195 @@
+{
+  "title": "MicroCRM - Delivery (DORA)",
+  "description": "Do we deliver quickly, and without breaking the application? Measured on staging, new versions only.",
+  "time_range": {
+    "from": "now-90d",
+    "to": "now"
+  },
+  "refresh_interval": {
+    "pause": true,
+    "value": 60000
+  },
+  "panels": [
+    {
+      "type": "vis",
+      "grid": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "config": {
+        "type": "metric",
+        "title": "Deployment frequency",
+        "description": "New versions put on staging per day, since the first one of the selected period. Deploying the same version again is not counted.",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM dora-microcrm | STATS versions = COUNT(*), first_version = MIN(@timestamp) | EVAL days = DATE_DIFF(\"day\", DATE_TRUNC(1 day, first_version), NOW()) + 1 | EVAL per_day = 1.0 * versions / days | KEEP per_day"
+        },
+        "metrics": [
+          {
+            "type": "primary",
+            "column": "per_day",
+            "label": "new versions per day",
+            "format": {
+              "type": "number",
+              "decimals": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "config": {
+        "type": "metric",
+        "title": "Lead time",
+        "description": "Time between the merge of a version and its arrival on staging, manual approval included. Half of the versions took less than this.",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM dora-microcrm | STATS lead_time = MEDIAN(lead_time_minutes)"
+        },
+        "metrics": [
+          {
+            "type": "primary",
+            "column": "lead_time",
+            "label": "from merge to staging (median)",
+            "format": {
+              "type": "number",
+              "decimals": 1,
+              "suffix": " min"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 24,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "config": {
+        "type": "metric",
+        "title": "Change failure rate",
+        "description": "Share of the versions whose smoke test failed on staging. Green: none. Red: at least one.",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM dora-microcrm | STATS failed = COUNT(*) WHERE smoke_test == \"failed\", total = COUNT(*) | EVAL percentage = 100.0 * failed / total | KEEP percentage"
+        },
+        "metrics": [
+          {
+            "type": "primary",
+            "column": "percentage",
+            "label": "of the versions failed",
+            "format": {
+              "type": "number",
+              "decimals": 0,
+              "suffix": " %"
+            },
+            "color": {
+              "type": "dynamic",
+              "range": "absolute",
+              "steps": [
+                {
+                  "lt": 0.01,
+                  "color": "#0aac23"
+                },
+                {
+                  "gte": 0.01,
+                  "color": "#dc3c3d"
+                }
+              ]
+            },
+            "apply_color_to": "background"
+          }
+        ]
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 36,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "config": {
+        "type": "metric",
+        "title": "Time to restore",
+        "description": "Time between a failed smoke test on staging and the next successful one. N/A: no version failed, so there was nothing to repair.",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM dora-microcrm | STATS restore = MEDIAN(minutes_to_restore)"
+        },
+        "metrics": [
+          {
+            "type": "primary",
+            "column": "restore",
+            "label": "after a failure (median)",
+            "format": {
+              "type": "number",
+              "decimals": 0,
+              "suffix": " min"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "vis",
+      "grid": {
+        "x": 0,
+        "y": 7,
+        "w": 48,
+        "h": 12
+      },
+      "config": {
+        "type": "data_table",
+        "title": "Versions",
+        "description": "The data behind the four numbers, most recent first. Smoke test \"not run\": this version was deployed before the test existed.",
+        "data_source": {
+          "type": "esql",
+          "query": "FROM dora-microcrm | STATS lead_time = MAX(lead_time_minutes) BY deployed = @timestamp, version, smoke_test | SORT deployed DESC | LIMIT 50"
+        },
+        "rows": [
+          {
+            "column": "deployed",
+            "label": "Deployed"
+          },
+          {
+            "column": "version",
+            "label": "Version"
+          },
+          {
+            "column": "smoke_test",
+            "label": "Smoke test"
+          }
+        ],
+        "metrics": [
+          {
+            "column": "lead_time",
+            "label": "Lead time (min)"
+          }
+        ],
+        "styling": {
+          "density": {
+            "height": {
+              "value": {
+                "type": "auto"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
