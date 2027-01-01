@@ -288,6 +288,7 @@
       loop:
         - performance
         - security
+        - dora
       no_log: true
 
     # Each alert asks its question every minute, and is raised when the query returns a line.
